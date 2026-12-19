@@ -89,6 +89,7 @@
       const INFERNO_POP_VY = -320;
       const INFERNO_COOLDOWN = 6.0;
       const INFERNO_SHAKE = 0.3;
+      const SPIN_ANIM_DURATION = 0.54;
 
       // Ork tuning
       const ORK_BASE_W = 46;
@@ -513,6 +514,7 @@
       let gibs = [];
       let particles = [];
       let shockwaves = [];
+      let specialEffects = [];
       let floatingTexts = [];
       let spawner = null;
       let nextOrkId = 1;
@@ -548,9 +550,10 @@
           dashHitIds: new Set(),
           dashTrailAccum: 0,
 
-          // Inferno state
+          // Inferno / chapter special state
           infernoCooldown: 0,
           infernoFlash: 0,
+          spinTimer: 0,
 
           // Tank & special weapon pickup state
           tankTimer: 0,
@@ -866,6 +869,213 @@
         }
       }
 
+      function spawnSpinningAttackEffects(cx, cy) {
+        // Tracked whirlwind slash dome that follows the player while spinning
+        specialEffects.push({
+          kind: "whirlwind",
+          x: cx,
+          y: cy,
+          followPlayer: true,
+          life: 0.58,
+          maxLife: 0.58,
+          radius: INFERNO_RADIUS
+        });
+
+        // Two crisp wind-slash shockwaves
+        shockwaves.push({
+          x: cx,
+          y: cy,
+          radius: 18,
+          maxRadius: INFERNO_RADIUS * 1.15,
+          life: 0.38,
+          maxLife: 0.38,
+          outerRgb: "165, 232, 255",
+          innerRgb: "35, 130, 255"
+        });
+        shockwaves.push({
+          x: cx,
+          y: cy,
+          radius: 12,
+          maxRadius: INFERNO_RADIUS * 0.8,
+          life: 0.28,
+          maxLife: 0.28,
+          outerRgb: "225, 248, 255",
+          innerRgb: "75, 175, 255"
+        });
+
+        // ~50 swirling ground dust & grit particles kicking up left and right
+        const dustColors = ["#8f7d68", "#6e5c4b", "#a89782", "#54493f"];
+        for (let i = 0; i < 50; i++) {
+          const side = i % 2 === 0 ? -1 : 1;
+          const dist = 10 + Math.random() * 95;
+          spawnParticle({
+            x: cx + side * dist,
+            y: GROUND_Y - 2 - Math.random() * 14,
+            vx: side * (120 + Math.random() * 240),
+            vy: -60 - Math.random() * 150,
+            life: 0.48 + Math.random() * 0.46,
+            size: 8 + Math.random() * 9,
+            endSize: 28 + Math.random() * 20,
+            color: dustColors[Math.floor(Math.random() * dustColors.length)],
+            gravity: -40,
+            drag: 0.91,
+            alpha: 0.72
+          });
+        }
+
+        // ~38 electric blue/white metallic slash sparks flying tangentially
+        const sparkColors = ["#ffffff", "#b8eeff", "#4da6ff", "#1d6ee6"];
+        for (let i = 0; i < 38; i++) {
+          const angle = Math.random() * Math.PI * 2;
+          const speed = 180 + Math.random() * 240;
+          spawnParticle({
+            x: cx + Math.cos(angle) * (20 + Math.random() * 48),
+            y: cy + Math.sin(angle) * (18 + Math.random() * 34),
+            vx: Math.cos(angle) * speed,
+            vy: Math.sin(angle) * speed * 0.55 - 40,
+            life: 0.25 + Math.random() * 0.3,
+            size: 4 + Math.random() * 5,
+            endSize: 0.8,
+            color: sparkColors[Math.floor(Math.random() * sparkColors.length)],
+            gravity: 60,
+            drag: 0.94,
+            alpha: 0.95
+          });
+        }
+      }
+
+      function spawnDeathwingEffects(cx, cy) {
+        // Pre-generate 10 jagged radial dark-emerald lightning bolts with occasional forks
+        const boltCount = 10;
+        const bolts = [];
+        for (let b = 0; b < boltCount; b++) {
+          const baseAngle = (b / boltCount) * Math.PI * 2 + (Math.random() - 0.5) * 0.32;
+          const maxLen = INFERNO_RADIUS * (0.95 + Math.random() * 0.25);
+          const segments = 5 + (Math.random() < 0.5 ? 1 : 0);
+          const pts = [{ x: 0, y: 0 }];
+          for (let s = 1; s <= segments; s++) {
+            const frac = s / segments;
+            const perp = (s === segments ? 0 : (Math.random() - 0.5) * 38);
+            const r = maxLen * frac;
+            pts.push({
+              x: Math.cos(baseAngle) * r - Math.sin(baseAngle) * perp,
+              y: Math.sin(baseAngle) * r + Math.cos(baseAngle) * perp
+            });
+          }
+          let fork = null;
+          if (Math.random() < 0.65) {
+            const branchIdx = 2 + Math.floor(Math.random() * Math.max(1, segments - 2));
+            const origin = pts[Math.min(branchIdx, pts.length - 2)];
+            const forkAngle = baseAngle + (Math.random() < 0.5 ? -1 : 1) * (0.45 + Math.random() * 0.35);
+            const fLen = 40 + Math.random() * 38;
+            fork = [
+              { x: origin.x, y: origin.y },
+              {
+                x: origin.x + Math.cos(forkAngle) * fLen * 0.52 + (Math.random() - 0.5) * 14,
+                y: origin.y + Math.sin(forkAngle) * fLen * 0.52 + (Math.random() - 0.5) * 14
+              },
+              {
+                x: origin.x + Math.cos(forkAngle) * fLen,
+                y: origin.y + Math.sin(forkAngle) * fLen
+              }
+            ];
+          }
+          bolts.push({ pts, fork });
+        }
+
+        specialEffects.push({
+          kind: "deathwing",
+          x: cx,
+          y: cy,
+          followPlayer: false,
+          life: 0.68,
+          maxLife: 0.68,
+          radius: INFERNO_RADIUS,
+          bolts
+        });
+
+        // Two dark-green & abyssal shockwaves
+        shockwaves.push({
+          x: cx,
+          y: cy,
+          radius: 18,
+          maxRadius: INFERNO_RADIUS * 1.2,
+          life: 0.46,
+          maxLife: 0.46,
+          outerRgb: "62, 255, 125",
+          innerRgb: "6, 26, 12"
+        });
+        shockwaves.push({
+          x: cx,
+          y: cy,
+          radius: 12,
+          maxRadius: INFERNO_RADIUS * 0.78,
+          life: 0.3,
+          maxLife: 0.3,
+          outerRgb: "190, 255, 210",
+          innerRgb: "16, 120, 48"
+        });
+
+        // ~45 dark shadow-void energy orbs bursting radially
+        const voidColors = ["#030a05", "#081f10", "#0f3d1e", "#145228"];
+        for (let i = 0; i < 45; i++) {
+          const angle = Math.random() * Math.PI * 2;
+          const speed = 90 + Math.random() * 260;
+          spawnParticle({
+            x: cx + Math.cos(angle) * (8 + Math.random() * 34),
+            y: cy + Math.sin(angle) * (8 + Math.random() * 26),
+            vx: Math.cos(angle) * speed,
+            vy: Math.sin(angle) * speed * 0.85 - 30,
+            life: 0.42 + Math.random() * 0.38,
+            size: 11 + Math.random() * 14,
+            endSize: 2,
+            color: voidColors[Math.floor(Math.random() * voidColors.length)],
+            gravity: -90,
+            drag: 0.92,
+            alpha: 0.9
+          });
+        }
+
+        // ~45 glowing emerald plasma sparks erupting outward & upward
+        const emeraldColors = ["#d8ffe4", "#66ff91", "#26e65c", "#139e3b"];
+        for (let i = 0; i < 45; i++) {
+          const angle = Math.random() * Math.PI * 2;
+          const speed = 130 + Math.random() * 280;
+          spawnParticle({
+            x: cx + Math.cos(angle) * (6 + Math.random() * 28),
+            y: cy + Math.sin(angle) * (6 + Math.random() * 24),
+            vx: Math.cos(angle) * speed,
+            vy: Math.sin(angle) * speed * 0.8 - 70,
+            life: 0.34 + Math.random() * 0.38,
+            size: 5 + Math.random() * 7,
+            endSize: 1,
+            color: emeraldColors[Math.floor(Math.random() * emeraldColors.length)],
+            gravity: -150,
+            drag: 0.93,
+            alpha: 0.95
+          });
+        }
+
+        // ~28 creeping dark ground shadow-mist puffs along GROUND_Y
+        const mistColors = ["#06140b", "#0d2916", "#183d23"];
+        for (let i = 0; i < 28; i++) {
+          const side = i % 2 === 0 ? -1 : 1;
+          spawnParticle({
+            x: cx + side * (12 + Math.random() * 90),
+            y: GROUND_Y - 4 - Math.random() * 16,
+            vx: side * (85 + Math.random() * 185),
+            vy: -18 - Math.random() * 55,
+            life: 0.58 + Math.random() * 0.5,
+            size: 10 + Math.random() * 11,
+            endSize: 34 + Math.random() * 16,
+            color: mistColors[Math.floor(Math.random() * mistColors.length)],
+            gravity: -18,
+            drag: 0.92,
+            alpha: 0.72
+          });
+        }
+      }
+
       // ============================================================
       // LEVEL / SPAWNER
       // ============================================================
@@ -936,6 +1146,7 @@
         gibs = [];
         particles = [];
         shockwaves = [];
+        specialEffects = [];
         floatingTexts = [];
         nextOrkId = 1;
         levelBannerTimer = 1.5;
@@ -1188,6 +1399,7 @@
           }
           if (
             source === "inferno" ||
+            source === "spin" ||
             source === "tankShell" ||
             (source === "bolter" && (o.kind === "normal" || o.kind === "gretchin"))
           ) {
@@ -1223,7 +1435,7 @@
             SFX.play("hit", 0.9);
             camera.addShake(0.06, 2.5);
             spawnFloatingText(cx, GROUND_Y - 22, "SQUISH!", "#85cf4e");
-          } else if (source === "melta") {
+          } else if (source === "melta" || source === "deathwing") {
             // Evaporation death animation (light-blue thermal vapor)
             o.evaporating = true;
             o.deathTimer = 0;
@@ -1355,6 +1567,7 @@
         if (player.dashCooldown > 0) player.dashCooldown = Math.max(0, player.dashCooldown - dt);
         if (player.infernoCooldown > 0) player.infernoCooldown = Math.max(0, player.infernoCooldown - dt);
         if (player.infernoFlash > 0) player.infernoFlash = Math.max(0, player.infernoFlash - dt);
+        if (player.spinTimer > 0) player.spinTimer = Math.max(0, player.spinTimer - dt);
         if (player.muzzleFlashTimer > 0) player.muzzleFlashTimer = Math.max(0, player.muzzleFlashTimer - dt);
         if (player.tankRecoil > 0) player.tankRecoil = Math.max(0, player.tankRecoil - dt);
 
@@ -1439,16 +1652,32 @@
           return;
         }
 
-        // Trigger Special 2: Inferno AOE (Enter)
+        // Trigger Special 2: Chapter AOE (Enter) — Inferno / Spinning attack / Deathwing
         if (input.wasPressed("Enter", "NumpadEnter") && player.infernoCooldown <= 0) {
+          const sp = CHAPTERS[chapterIndex].special;
           player.infernoCooldown = INFERNO_COOLDOWN;
-          player.infernoFlash = 0.25;
+          player.infernoFlash = 0.3;
           const pcx = player.x + player.w * 0.5;
           const pcy = player.y + player.h * 0.5;
-          spawnInfernoEffects(pcx, pcy);
-          SFX.play("inferno");
-          camera.addShake(INFERNO_SHAKE, 10);
-          spawnFloatingText(pcx, player.y - 20, "INFERNO!", "#ffdd44");
+
+          if (sp.id === "spin") {
+            player.spinTimer = SPIN_ANIM_DURATION;
+            player.meleeTimer = 0;
+            spawnSpinningAttackEffects(pcx, pcy);
+            SFX.play("chainsword", 0.95);
+            SFX.play("dash", 0.9);
+            camera.addShake(0.32, 9);
+          } else if (sp.id === "deathwing") {
+            spawnDeathwingEffects(pcx, pcy);
+            SFX.play("melta", 0.9);
+            SFX.play("inferno", 0.65);
+            camera.addShake(0.38, 12);
+          } else {
+            spawnInfernoEffects(pcx, pcy);
+            SFX.play("inferno");
+            camera.addShake(INFERNO_SHAKE, 10);
+          }
+          spawnFloatingText(pcx, player.y - 20, sp.callout, sp.calloutColor);
 
           for (const o of orks) {
             if (o.dying) continue;
@@ -1459,7 +1688,7 @@
             const dist = Math.hypot(dx, dy);
             if (dist <= INFERNO_RADIUS + o.w * 0.4) {
               const dir = dx === 0 ? player.facing : dx / Math.abs(dx);
-              damageOrk(o, INFERNO_DAMAGE, dir * INFERNO_KNOCKBACK, INFERNO_POP_VY, "inferno");
+              damageOrk(o, INFERNO_DAMAGE, dir * INFERNO_KNOCKBACK, INFERNO_POP_VY, sp.id);
             }
           }
         }
@@ -2501,6 +2730,53 @@
           sw.radius = 16 + (sw.maxRadius - 16) * eased;
         }
 
+        for (let i = specialEffects.length - 1; i >= 0; i--) {
+          const ef = specialEffects[i];
+          ef.life -= dt;
+          if (ef.life <= 0) {
+            specialEffects.splice(i, 1);
+            continue;
+          }
+          if (ef.followPlayer && player) {
+            ef.x = player.x + player.w * 0.5;
+            ef.y = player.y + player.h * 0.5;
+          }
+          if (ef.kind === "whirlwind" && ef.life > 0.12) {
+            // Ongoing kicked-up ground dust + wind sparks during spin
+            const dustColors = ["#8f7d68", "#6e5c4b", "#a89782", "#54493f"];
+            for (let d = 0; d < 2; d++) {
+              const side = Math.random() < 0.5 ? -1 : 1;
+              spawnParticle({
+                x: ef.x + side * (16 + Math.random() * 88),
+                y: GROUND_Y - 2 - Math.random() * 10,
+                vx: side * (75 + Math.random() * 145),
+                vy: -45 - Math.random() * 90,
+                life: 0.34 + Math.random() * 0.25,
+                size: 7 + Math.random() * 7,
+                endSize: 22 + Math.random() * 14,
+                color: dustColors[Math.floor(Math.random() * dustColors.length)],
+                gravity: -35,
+                drag: 0.91,
+                alpha: 0.55
+              });
+            }
+            const ang = Math.random() * Math.PI * 2;
+            spawnParticle({
+              x: ef.x + Math.cos(ang) * (40 + Math.random() * 65),
+              y: ef.y + (Math.random() - 0.5) * 56,
+              vx: Math.cos(ang) * 140,
+              vy: -30 - Math.random() * 60,
+              life: 0.18 + Math.random() * 0.14,
+              size: 3.5 + Math.random() * 3,
+              endSize: 0.6,
+              color: Math.random() < 0.5 ? "#e0f6ff" : "#55b8ff",
+              gravity: -20,
+              drag: 0.93,
+              alpha: 0.9
+            });
+          }
+        }
+
         for (let i = floatingTexts.length - 1; i >= 0; i--) {
           const ft = floatingTexts[i];
           ft.life -= dt;
@@ -2813,16 +3089,37 @@
         ctx.fill();
         ctx.restore();
 
+        const sp = CHAPTERS[chapterIndex].special;
         ctx.save();
         ctx.translate(cx, cy);
-        ctx.scale(p.facing, 1);
+        if (p.spinTimer > 0) {
+          const spinT = 1 - p.spinTimer / SPIN_ANIM_DURATION;
+          const spinScaleX = Math.cos(spinT * Math.PI * 6);
+          const clampedX = Math.abs(spinScaleX) < 0.14 ? (spinScaleX < 0 ? -0.14 : 0.14) : spinScaleX;
+          ctx.scale(p.facing * clampedX, 1);
+        } else {
+          ctx.scale(p.facing, 1);
+        }
 
-        // Subtle Inferno aura flash
+        // Chapter special aura flash
         if (p.infernoFlash > 0) {
-          ctx.fillStyle = `rgba(255, 160, 40, ${p.infernoFlash * 2.2})`;
-          ctx.beginPath();
-          ctx.arc(0, 0, 46, 0, Math.PI * 2);
-          ctx.fill();
+          const fAlpha = Math.min(1, p.infernoFlash * 2.2);
+          if (sp.id === "deathwing") {
+            ctx.fillStyle = `rgba(3, 18, 8, ${fAlpha * 0.85})`;
+            ctx.beginPath();
+            ctx.arc(0, 0, 52, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.strokeStyle = `rgba(${sp.auraRgb}, ${fAlpha * 0.95})`;
+            ctx.lineWidth = 4;
+            ctx.beginPath();
+            ctx.arc(0, 0, 44, 0, Math.PI * 2);
+            ctx.stroke();
+          } else {
+            ctx.fillStyle = `rgba(${sp.auraRgb}, ${fAlpha})`;
+            ctx.beginPath();
+            ctx.arc(0, 0, 46, 0, Math.PI * 2);
+            ctx.fill();
+          }
         }
 
         // Dash lean
@@ -2990,7 +3287,9 @@
           ctx.restore();
         } else {
           let swordAngle = 0.25;
-          if (p.dashTimer > 0) {
+          if (p.spinTimer > 0) {
+            swordAngle = 0.0;
+          } else if (p.dashTimer > 0) {
             swordAngle = -0.05;
           } else if (p.meleeTimer > 0) {
             const t = 1 - p.meleeTimer / MELEE_DURATION;
@@ -4461,19 +4760,188 @@
         // Shockwaves
         for (const sw of shockwaves) {
           const alpha = Math.max(0, sw.life / sw.maxLife);
+          const outerRgb = sw.outerRgb || "255, 190, 70";
+          const innerRgb = sw.innerRgb || "255, 80, 20";
           ctx.save();
-          ctx.strokeStyle = `rgba(255, 190, 70, ${alpha * 0.9})`;
+          ctx.strokeStyle = `rgba(${outerRgb}, ${alpha * 0.9})`;
           ctx.lineWidth = 14 * alpha + 2;
           ctx.beginPath();
           ctx.arc(sw.x, sw.y, sw.radius, 0, Math.PI * 2);
           ctx.stroke();
 
-          ctx.strokeStyle = `rgba(255, 80, 20, ${alpha * 0.65})`;
+          ctx.strokeStyle = `rgba(${innerRgb}, ${alpha * 0.65})`;
           ctx.lineWidth = 6 * alpha + 1;
           ctx.beginPath();
           ctx.arc(sw.x, sw.y, sw.radius * 0.85, 0, Math.PI * 2);
           ctx.stroke();
           ctx.restore();
+        }
+
+        // Chapter special effects (Blue whirlwind slashes / Green Deathwing dark burst)
+        for (const ef of specialEffects) {
+          const t = 1 - Math.max(0, ef.life / ef.maxLife);
+          if (ef.kind === "whirlwind") {
+            const fade = Math.min(1, t * 8) * Math.max(0, 1 - Math.pow(t, 1.8));
+            const phase = t * Math.PI * 10;
+
+            ctx.save();
+            // Subtle translucent spinning funnel cone behind slashes
+            const coneGrad = ctx.createLinearGradient(ef.x, ef.y + 38, ef.x, ef.y - 54);
+            coneGrad.addColorStop(0, `rgba(110, 200, 255, ${0.2 * fade})`);
+            coneGrad.addColorStop(0.55, `rgba(45, 135, 245, ${0.14 * fade})`);
+            coneGrad.addColorStop(1, `rgba(165, 232, 255, ${0.06 * fade})`);
+            ctx.fillStyle = coneGrad;
+            ctx.beginPath();
+            ctx.moveTo(ef.x - 68, ef.y + 36);
+            ctx.lineTo(ef.x + 68, ef.y + 36);
+            ctx.lineTo(ef.x + ef.radius * 1.04, ef.y - 44);
+            ctx.lineTo(ef.x - ef.radius * 1.04, ef.y - 44);
+            ctx.closePath();
+            ctx.fill();
+
+            // Ground-level swirling dust rings
+            for (let r = 0; r < 2; r++) {
+              const gxR = (88 + r * 52) * (0.7 + t * 0.55);
+              ctx.strokeStyle = `rgba(168, 151, 130, ${0.42 * fade})`;
+              ctx.lineWidth = 8 - r * 2.5;
+              ctx.beginPath();
+              ctx.ellipse(ef.x, GROUND_Y - 4 - r * 5, gxR, 10 + r * 4, 0, phase + r * 2.1, phase + r * 2.1 + Math.PI * 1.35);
+              ctx.stroke();
+            }
+
+            // 6 stacked elliptical horizontal slashing ribbons for 3D perspective
+            for (let i = 0; i < 6; i++) {
+              const frac = i / 5;
+              const ryOffset = 24 - frac * 58;
+              const rx = 75 + (ef.radius * 1.04 - 75) * frac;
+              const ry = 16 + frac * 12;
+              const startA = phase * (i % 2 === 0 ? 1 : -1) + i * 1.15;
+              const sweep = Math.PI * 1.12;
+
+              // Bold Ultramarine cobalt trail
+              ctx.strokeStyle = `rgba(25, 105, 235, ${0.72 * fade})`;
+              ctx.lineWidth = (12 - frac * 2.5) * fade + 2;
+              ctx.lineCap = "round";
+              ctx.beginPath();
+              ctx.ellipse(ef.x, ef.y + ryOffset, rx, ry, 0, startA, startA + sweep);
+              ctx.stroke();
+
+              // Electric cyan mid-arc
+              ctx.strokeStyle = `rgba(115, 215, 255, ${0.88 * fade})`;
+              ctx.lineWidth = (6 - frac) * fade + 1.4;
+              ctx.beginPath();
+              ctx.ellipse(ef.x, ef.y + ryOffset, rx, ry, 0, startA + 0.18, startA + sweep);
+              ctx.stroke();
+
+              // Razor-white leading edge
+              ctx.strokeStyle = `rgba(255, 255, 255, ${0.95 * fade})`;
+              ctx.lineWidth = 2.6 * fade + 0.8;
+              ctx.beginPath();
+              ctx.ellipse(ef.x, ef.y + ryOffset, rx, ry, 0, startA + sweep - 0.65, startA + sweep + 0.04);
+              ctx.stroke();
+            }
+
+            // 2 sweeping crescent blade-glints orbiting at the outer rim
+            for (let g = 0; g < 2; g++) {
+              const ga = phase * 1.25 + g * Math.PI;
+              const gx = ef.x + Math.cos(ga) * (ef.radius * 0.92);
+              const gy = ef.y - 6 + Math.sin(ga) * 26;
+              ctx.save();
+              ctx.translate(gx, gy);
+              ctx.rotate(ga + Math.PI * 0.5);
+              ctx.fillStyle = `rgba(235, 250, 255, ${0.92 * fade})`;
+              ctx.beginPath();
+              ctx.moveTo(16, 0);
+              ctx.quadraticCurveTo(0, 7, -18, 0);
+              ctx.quadraticCurveTo(0, 2, 16, 0);
+              ctx.closePath();
+              ctx.fill();
+              ctx.restore();
+            }
+            ctx.restore();
+          } else if (ef.kind === "deathwing") {
+            const fade = Math.max(0, 1 - t);
+            const domeScale = t < 0.36 ? 0.3 + (t / 0.36) * 0.86 : 1.16 - ((t - 0.36) / 0.64) * 0.48;
+            const domeR = ef.radius * domeScale;
+
+            ctx.save();
+            // Abyssal dark-energy blast dome/core
+            const domeGrad = ctx.createRadialGradient(ef.x, ef.y, domeR * 0.08, ef.x, ef.y, domeR);
+            domeGrad.addColorStop(0, `rgba(2, 10, 5, ${0.92 * fade})`);
+            domeGrad.addColorStop(0.55, `rgba(10, 58, 24, ${0.72 * fade})`);
+            domeGrad.addColorStop(0.86, `rgba(64, 255, 125, ${0.75 * fade})`);
+            domeGrad.addColorStop(1, "rgba(64, 255, 125, 0)");
+            ctx.fillStyle = domeGrad;
+            ctx.beginPath();
+            ctx.arc(ef.x, ef.y, domeR, 0, Math.PI * 2);
+            ctx.fill();
+
+            // 2 counter-rotating broken dark-emerald energy rings
+            const ringR = ef.radius * (0.45 + t * 0.68);
+            for (let ri = 0; ri < 2; ri++) {
+              const dir = ri === 0 ? 1 : -1;
+              const rr = ringR * (ri === 0 ? 1 : 0.72);
+              ctx.save();
+              ctx.translate(ef.x, ef.y);
+              ctx.rotate(t * Math.PI * 2.2 * dir + ri * 0.9);
+              ctx.setLineDash([28, 16]);
+              ctx.strokeStyle = `rgba(3, 18, 8, ${0.82 * fade})`;
+              ctx.lineWidth = (10 - ri * 2) * fade + 2;
+              ctx.beginPath();
+              ctx.arc(0, 0, rr, 0, Math.PI * 2);
+              ctx.stroke();
+
+              ctx.strokeStyle = `rgba(58, 255, 122, ${0.88 * fade})`;
+              ctx.lineWidth = (4 - ri) * fade + 1;
+              ctx.beginPath();
+              ctx.arc(0, 0, rr, 0, Math.PI * 2);
+              ctx.stroke();
+              ctx.setLineDash([]);
+              ctx.restore();
+            }
+
+            // Crackling jagged dark-green lightning tendrils
+            const traceBolt = (pts, seed) => {
+              ctx.beginPath();
+              for (let i = 0; i < pts.length; i++) {
+                const jx = i === 0 ? 0 : Math.sin(titleBlinkTimer * 55 + seed + i * 2.3) * 5;
+                const jy = i === 0 ? 0 : Math.cos(titleBlinkTimer * 55 + seed + i * 1.7) * 5;
+                if (i === 0) ctx.moveTo(ef.x + pts[i].x, ef.y + pts[i].y);
+                else ctx.lineTo(ef.x + pts[i].x + jx, ef.y + pts[i].y + jy);
+              }
+              ctx.stroke();
+            };
+            ctx.lineCap = "round";
+            ctx.lineJoin = "round";
+            for (let b = 0; b < ef.bolts.length; b++) {
+              const bolt = ef.bolts[b];
+              // Outer dark shadow-green glow
+              ctx.strokeStyle = `rgba(3, 18, 8, ${0.85 * fade})`;
+              ctx.lineWidth = 9 * fade + 2;
+              traceBolt(bolt.pts, b * 3.1);
+              if (bolt.fork) {
+                ctx.lineWidth = 6 * fade + 1.5;
+                traceBolt(bolt.fork, b * 3.1 + 10);
+              }
+              // Vivid emerald mid-bolt
+              ctx.strokeStyle = `rgba(48, 255, 112, ${0.9 * fade})`;
+              ctx.lineWidth = 4 * fade + 1;
+              traceBolt(bolt.pts, b * 3.1);
+              if (bolt.fork) {
+                ctx.lineWidth = 2.6 * fade + 0.8;
+                traceBolt(bolt.fork, b * 3.1 + 10);
+              }
+              // Pale core filament
+              ctx.strokeStyle = `rgba(225, 255, 235, ${0.95 * fade})`;
+              ctx.lineWidth = 1.6 * fade + 0.5;
+              traceBolt(bolt.pts, b * 3.1);
+              if (bolt.fork) {
+                ctx.lineWidth = 1.1 * fade + 0.4;
+                traceBolt(bolt.fork, b * 3.1 + 10);
+              }
+            }
+            ctx.restore();
+          }
         }
 
         // Particles
@@ -4537,7 +5005,7 @@
 
         // Cooldown bar helper
         const drawCooldownBar = (y, label, remaining, maxCd, colorReady, colorFill) => {
-          const w = 185;
+          const w = 220;
           const h = 18;
           const ready = remaining <= 0;
           const progress = ready ? 1 : 1 - remaining / maxCd;
@@ -4561,13 +5029,14 @@
           ctx.fillText(ready ? "READY" : `${remaining.toFixed(1)}s`, padX + w - 7, y + 13);
         };
 
+        const sp = CHAPTERS[chapterIndex].special;
         drawCooldownBar(padY + 30, "SHIFT: DASH", player.dashCooldown, DASH_COOLDOWN, "#c43025", "#5e1c17");
-        drawCooldownBar(padY + 54, "ENTER: INFERNO", player.infernoCooldown, INFERNO_COOLDOWN, "#d9731a", "#5c3412");
+        drawCooldownBar(padY + 54, sp.hudLabel, player.infernoCooldown, INFERNO_COOLDOWN, sp.hudReady, sp.hudCharge);
 
         // Stacked active status bars (Shield / Tank / Bolter / Melta)
         let statusY = padY + 78;
         const drawStatusBar = (label, valueText, ratio, bgColor, fillColor, borderColor) => {
-          const sw = 185;
+          const sw = 220;
           const sh = 18;
           ctx.fillStyle = bgColor;
           ctx.fillRect(padX, statusY, sw, sh);
@@ -4723,6 +5192,16 @@
             pauldronBack: "#781010", pauldronFront: "#8f1313",
             helmet: "#c92020", visorBg: "#0e1a0e", visor: "#4dff6e", grill: "#2b0c0c",
             gauntlet: "#b51919", bolterCase: "#9e1c1c", swordCase: "#9c1919"
+          },
+          special: {
+            id: "inferno",
+            titleLabel: "Inferno",
+            hudLabel: "ENTER: INFERNO",
+            callout: "INFERNO!",
+            calloutColor: "#ffdd44",
+            hudReady: "#d9731a",
+            hudCharge: "#5c3412",
+            auraRgb: "255, 160, 40"
           }
         },
         {
@@ -4757,6 +5236,16 @@
             pauldronBack: "#133d8a", pauldronFront: "#174aa3",
             helmet: "#2466d1", visorBg: "#1f0808", visor: "#ff3b30", grill: "#091836",
             gauntlet: "#1c56b8", bolterCase: "#17489e", swordCase: "#17489e"
+          },
+          special: {
+            id: "spin",
+            titleLabel: "Spinning attack",
+            hudLabel: "ENTER: SPINNING ATTACK",
+            callout: "SPINNING ATTACK!",
+            calloutColor: "#8ce0ff",
+            hudReady: "#1f75db",
+            hudCharge: "#0f3466",
+            auraRgb: "90, 200, 255"
           }
         },
         {
@@ -4791,6 +5280,16 @@
             pauldronBack: "#0c381b", pauldronFront: "#114a24",
             helmet: "#196632", visorBg: "#1f0808", visor: "#ff3b2f", grill: "#061c0d",
             gauntlet: "#145429", bolterCase: "#124723", swordCase: "#124723"
+          },
+          special: {
+            id: "deathwing",
+            titleLabel: "Deathwing",
+            hudLabel: "ENTER: DEATHWING",
+            callout: "DEATHWING!",
+            calloutColor: "#66ff91",
+            hudReady: "#1d9e48",
+            hudCharge: "#0b3d1c",
+            auraRgb: "45, 240, 105"
           }
         }
       ];
@@ -5155,7 +5654,7 @@
           { key: "A / D", label: "Move (or Arrows)", col: 0, row: 0 },
           { key: "SPACE", label: "Attack / Fire", col: 1, row: 0 },
           { key: "SHIFT", label: "Dashing Attack", col: 0, row: 1 },
-          { key: "ENTER", label: "Inferno", col: 1, row: 1 }
+          { key: "ENTER", label: ch.special.titleLabel, col: 1, row: 1 }
         ];
         for (const c of controls) {
           const bx = plaqueX + 26 + c.col * 270;
