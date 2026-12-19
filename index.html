@@ -2670,6 +2670,7 @@
 
         // Blood Angel Tank mode!
         if (p.tankTimer > 0) {
+          const armor = CHAPTERS[chapterIndex].armor;
           const bottomY = p.y + p.h;
           const flash = p.hitFlash > 0;
           const recoilShift = p.tankRecoil > 0 ? 6 : 0;
@@ -2691,8 +2692,8 @@
           ctx.fillStyle = flash ? "#fff" : "#d4a637";
           ctx.fillRect(-44, -64, 13, 5);
 
-          // Heavy crimson hull
-          ctx.fillStyle = flash ? "#fff" : "#b51919";
+          // Heavy chapter-colored hull
+          ctx.fillStyle = flash ? "#fff" : armor.hull;
           drawRoundedRect(ctx, -48, -46, 98, 26, 5);
           ctx.fill();
           ctx.strokeStyle = flash ? "#fff" : "#e3b642";
@@ -2700,7 +2701,7 @@
           ctx.stroke();
 
           // Sloped front prow
-          ctx.fillStyle = flash ? "#fff" : "#8f1313";
+          ctx.fillStyle = flash ? "#fff" : armor.hullDark;
           ctx.beginPath();
           ctx.moveTo(40, -46);
           ctx.lineTo(54, -29);
@@ -2713,7 +2714,7 @@
           ctx.stroke();
 
           // Turret cupola
-          ctx.fillStyle = flash ? "#fff" : "#c92020";
+          ctx.fillStyle = flash ? "#fff" : armor.turret;
           drawRoundedRect(ctx, -26, -66, 50, 22, 6);
           ctx.fill();
           ctx.strokeStyle = flash ? "#fff" : "#e3b642";
@@ -2831,12 +2832,13 @@
 
         const stride = Math.sin(p.walkDist * 0.14) * (Math.abs(p.vx) > 20 ? 7 : 0);
         const flash = p.hitFlash > 0;
+        const armor = CHAPTERS[chapterIndex].armor;
 
         // Backpack (power unit)
-        ctx.fillStyle = flash ? "#fff" : "#6e0f0f";
+        ctx.fillStyle = flash ? "#fff" : armor.backpack;
         drawRoundedRect(ctx, -22, -22, 14, 30, 3);
         ctx.fill();
-        ctx.strokeStyle = flash ? "#fff" : "#2e0606";
+        ctx.strokeStyle = flash ? "#fff" : armor.backpackStroke;
         ctx.lineWidth = 1.5;
         ctx.stroke();
         // Backpack vent tips
@@ -2844,29 +2846,29 @@
         ctx.fillRect(-21, -26, 5, 5);
         ctx.fillRect(-14, -26, 5, 5);
 
-        // Back leg (black/dark steel + red greave trim)
+        // Back leg (black/dark steel + chapter greave trim)
         ctx.fillStyle = flash ? "#fff" : "#1c1a1b";
         drawRoundedRect(ctx, -10 - stride * 0.7, 12, 10, 22, 2);
         ctx.fill();
-        ctx.fillStyle = flash ? "#fff" : "#8f1414";
+        ctx.fillStyle = flash ? "#fff" : armor.greaveBack;
         ctx.fillRect(-11 - stride * 0.7, 22, 12, 10);
 
         // Front leg
         ctx.fillStyle = flash ? "#fff" : "#262224";
         drawRoundedRect(ctx, 1 + stride * 0.7, 12, 10, 22, 2);
         ctx.fill();
-        ctx.fillStyle = flash ? "#fff" : "#b51919";
+        ctx.fillStyle = flash ? "#fff" : armor.greaveFront;
         ctx.fillRect(0 + stride * 0.7, 22, 12, 10);
 
-        // Torso (Blood Angel red power armor)
-        ctx.fillStyle = flash ? "#fff" : "#c41e1e";
+        // Torso (chapter power armor)
+        ctx.fillStyle = flash ? "#fff" : armor.torso;
         drawRoundedRect(ctx, -13, -18, 26, 33, 6);
         ctx.fill();
-        ctx.strokeStyle = flash ? "#fff" : "#4d0808";
+        ctx.strokeStyle = flash ? "#fff" : armor.torsoStroke;
         ctx.lineWidth = 2;
         ctx.stroke();
 
-        // Gold chest detail (Aquila / blood drop symbol)
+        // Gold chest detail (Aquila / chapter gem symbol)
         if (!flash) {
           ctx.fillStyle = "#e0b341";
           ctx.beginPath();
@@ -2879,8 +2881,8 @@
           ctx.closePath();
           ctx.fill();
 
-          // Red drop gem in center
-          ctx.fillStyle = "#910c0c";
+          // Gem in center
+          ctx.fillStyle = armor.chestGem;
           ctx.beginPath();
           ctx.arc(0, -3, 2.3, 0, Math.PI * 2);
           ctx.fill();
@@ -2893,7 +2895,7 @@
         }
 
         // Back shoulder pauldron
-        ctx.fillStyle = flash ? "#fff" : "#781010";
+        ctx.fillStyle = flash ? "#fff" : armor.pauldronBack;
         ctx.beginPath();
         ctx.arc(-11, -13, 9, 0, Math.PI * 2);
         ctx.fill();
@@ -2902,26 +2904,26 @@
         ctx.stroke();
 
         // Helmet
-        ctx.fillStyle = flash ? "#fff" : "#c92020";
+        ctx.fillStyle = flash ? "#fff" : armor.helmet;
         drawRoundedRect(ctx, -9, -35, 19, 19, 7);
         ctx.fill();
-        ctx.strokeStyle = flash ? "#fff" : "#4d0808";
+        ctx.strokeStyle = flash ? "#fff" : armor.torsoStroke;
         ctx.lineWidth = 1.5;
         ctx.stroke();
 
-        // Helmet crest / grill & green-black visor slit
+        // Helmet crest / grill & visor slit
         if (!flash) {
-          ctx.fillStyle = "#0e1a0e";
+          ctx.fillStyle = armor.visorBg;
           ctx.fillRect(0, -28, 9, 4.5);
-          ctx.fillStyle = "#4dff6e";
+          ctx.fillStyle = armor.visor;
           ctx.fillRect(2, -27, 6, 2.5);
           // Mouth grill lines
-          ctx.fillStyle = "#2b0c0c";
+          ctx.fillStyle = armor.grill;
           ctx.fillRect(2, -21, 7, 2);
         }
 
-        // Front big shoulder pauldron (dark red with gold trim)
-        ctx.fillStyle = flash ? "#fff" : "#8f1313";
+        // Front big shoulder pauldron (chapter color with gold trim)
+        ctx.fillStyle = flash ? "#fff" : armor.pauldronFront;
         ctx.beginPath();
         ctx.arc(7, -12, 10.5, 0, Math.PI * 2);
         ctx.fill();
@@ -2934,13 +2936,13 @@
           ctx.save();
           ctx.translate(6, -6);
           // Front gauntlet
-          ctx.fillStyle = flash ? "#fff" : "#b51919";
+          ctx.fillStyle = flash ? "#fff" : armor.gauntlet;
           drawRoundedRect(ctx, 0, -4, 13, 9, 3);
           ctx.fill();
-          // Bolter body (dark gunmetal + crimson casing)
+          // Bolter body (dark gunmetal + chapter casing)
           ctx.fillStyle = flash ? "#fff" : "#2f3338";
           ctx.fillRect(8, -8, 28, 12);
-          ctx.fillStyle = flash ? "#fff" : "#9e1c1c";
+          ctx.fillStyle = flash ? "#fff" : armor.bolterCase;
           ctx.fillRect(10, -7, 16, 6);
           // Gold eagle trim & magazine
           ctx.fillStyle = flash ? "#fff" : "#d4a637";
@@ -2961,7 +2963,7 @@
           ctx.save();
           ctx.translate(6, -6);
           // Front gauntlet
-          ctx.fillStyle = flash ? "#fff" : "#b51919";
+          ctx.fillStyle = flash ? "#fff" : armor.gauntlet;
           drawRoundedRect(ctx, 0, -4, 13, 9, 3);
           ctx.fill();
           // Heavy melta chassis
@@ -3011,7 +3013,7 @@
           ctx.rotate(swordAngle);
 
           // Gauntlet holding sword
-          ctx.fillStyle = flash ? "#fff" : "#b51919";
+          ctx.fillStyle = flash ? "#fff" : armor.gauntlet;
           drawRoundedRect(ctx, 2, -5, 13, 9, 3);
           ctx.fill();
 
@@ -3021,8 +3023,8 @@
           ctx.fillStyle = flash ? "#fff" : "#d4a637";
           ctx.fillRect(18, -7, 4, 13);
 
-          // Chainsword casing (red/gold)
-          ctx.fillStyle = flash ? "#fff" : "#9c1919";
+          // Chainsword casing (chapter color)
+          ctx.fillStyle = flash ? "#fff" : armor.swordCase;
           ctx.fillRect(22, -6, 36, 9);
           ctx.fillStyle = flash ? "#fff" : "#cfcfcf";
           // Saw teeth
@@ -4678,11 +4680,161 @@
       // ============================================================
       // SCREENS (TITLE / VICTORY / DEFEAT)
       // ============================================================
+      // ============================================================
+      // CHAPTER THEMES (easter egg: click top gene-seed gem on title)
+      // ============================================================
+      const GENE_SEED_X = CANVAS_W * 0.5;
+      const GENE_SEED_Y = 26;
+      const GENE_SEED_HIT_R = 34;
+      let chapterIndex = 0;
+      let geneSeedPulse = 0;
+      let geneSeedHovered = false;
+
+      const CHAPTERS = [
+        {
+          id: "blood",
+          word: "BLOOD",
+          bgStops: ["#0a0203", "#240608", "#38090a", "#090102"],
+          pillarFill: "rgba(10, 2, 3, 0.58)",
+          archStroke: "rgba(90, 18, 18, 0.4)",
+          radialStops: ["rgba(210, 32, 22, 0.34)", "rgba(140, 16, 12, 0.14)"],
+          embers: ["#ff5522", "#ff9933", "#ffd24d", "#cc2211"],
+          outerFrame: "#362b27",
+          cornerFill: "#2b1210",
+          crestBg: "#180506",
+          gemFill: "#e62424",
+          gemCore: "#ff9a8a",
+          gemGlowRgb: "255, 55, 45",
+          titleShadow: "rgba(80, 0, 0, 0.85)",
+          titleStops: ["#ff4d36", "#d61e1e", "#700808"],
+          diamondFill: "#c92020",
+          plaqueBg: "rgba(10, 4, 4, 0.72)",
+          plaqueInner: "rgba(180, 40, 30, 0.35)",
+          keycapFill: "#2b1210",
+          canvasShadow: "0 0 40px rgba(180, 20, 20, 0.35)",
+          canvasBorder: "#3a1212",
+          intermissionBg: ["#120303", "#3b0a0a", "#0d0202"],
+          intermissionDivider: "#8a1c1c",
+          armor: {
+            hull: "#b51919", hullDark: "#8f1313", turret: "#c92020",
+            backpack: "#6e0f0f", backpackStroke: "#2e0606",
+            greaveBack: "#8f1414", greaveFront: "#b51919",
+            torso: "#c41e1e", torsoStroke: "#4d0808", chestGem: "#910c0c",
+            pauldronBack: "#781010", pauldronFront: "#8f1313",
+            helmet: "#c92020", visorBg: "#0e1a0e", visor: "#4dff6e", grill: "#2b0c0c",
+            gauntlet: "#b51919", bolterCase: "#9e1c1c", swordCase: "#9c1919"
+          }
+        },
+        {
+          id: "ultra",
+          word: "ULTRA",
+          bgStops: ["#020614", "#08193d", "#0f2e6b", "#020512"],
+          pillarFill: "rgba(3, 8, 22, 0.6)",
+          archStroke: "rgba(30, 82, 175, 0.45)",
+          radialStops: ["rgba(38, 128, 255, 0.34)", "rgba(18, 66, 168, 0.16)"],
+          embers: ["#4da6ff", "#80c8ff", "#ffd24d", "#1f66e5"],
+          outerFrame: "#242c3b",
+          cornerFill: "#0c1b3d",
+          crestBg: "#050d21",
+          gemFill: "#1d7cf2",
+          gemCore: "#a8dcff",
+          gemGlowRgb: "70, 175, 255",
+          titleShadow: "rgba(5, 24, 78, 0.9)",
+          titleStops: ["#7ac8ff", "#1f6fe5", "#09266e"],
+          diamondFill: "#2575e6",
+          plaqueBg: "rgba(4, 10, 24, 0.74)",
+          plaqueInner: "rgba(50, 130, 240, 0.4)",
+          keycapFill: "#0d1e42",
+          canvasShadow: "0 0 40px rgba(30, 110, 235, 0.4)",
+          canvasBorder: "#15326b",
+          intermissionBg: ["#03081a", "#0c2559", "#030714"],
+          intermissionDivider: "#225ec2",
+          armor: {
+            hull: "#1c56b8", hullDark: "#123c85", turret: "#2466d1",
+            backpack: "#103270", backpackStroke: "#061533",
+            greaveBack: "#133f8c", greaveFront: "#1c56b8",
+            torso: "#2161cc", torsoStroke: "#0a214d", chestGem: "#d42020",
+            pauldronBack: "#133d8a", pauldronFront: "#174aa3",
+            helmet: "#2466d1", visorBg: "#1f0808", visor: "#ff3b30", grill: "#091836",
+            gauntlet: "#1c56b8", bolterCase: "#17489e", swordCase: "#17489e"
+          }
+        },
+        {
+          id: "dark",
+          word: "DARK",
+          bgStops: ["#020a05", "#072111", "#0c381c", "#020804"],
+          pillarFill: "rgba(3, 14, 7, 0.62)",
+          archStroke: "rgba(22, 95, 45, 0.45)",
+          radialStops: ["rgba(32, 160, 74, 0.30)", "rgba(14, 82, 36, 0.16)"],
+          embers: ["#3bd16f", "#8ae6a3", "#ffd24d", "#187a38"],
+          outerFrame: "#223026",
+          cornerFill: "#0b2413",
+          crestBg: "#041209",
+          gemFill: "#1ba84c",
+          gemCore: "#a6ffbe",
+          gemGlowRgb: "52, 230, 110",
+          titleShadow: "rgba(4, 38, 16, 0.9)",
+          titleStops: ["#66e088", "#1a803b", "#073014"],
+          diamondFill: "#1c8a3f",
+          plaqueBg: "rgba(4, 14, 8, 0.76)",
+          plaqueInner: "rgba(38, 150, 72, 0.4)",
+          keycapFill: "#0b2615",
+          canvasShadow: "0 0 40px rgba(24, 130, 56, 0.38)",
+          canvasBorder: "#124222",
+          intermissionBg: ["#031208", "#0b361a", "#020d05"],
+          intermissionDivider: "#1d7a3c",
+          armor: {
+            hull: "#145429", hullDark: "#0c381a", turret: "#196632",
+            backpack: "#0a2e16", backpackStroke: "#041409",
+            greaveBack: "#0e3d1e", greaveFront: "#145429",
+            torso: "#175e2e", torsoStroke: "#06210f", chestGem: "#e3b642",
+            pauldronBack: "#0c381b", pauldronFront: "#114a24",
+            helmet: "#196632", visorBg: "#1f0808", visor: "#ff3b2f", grill: "#061c0d",
+            gauntlet: "#145429", bolterCase: "#124723", swordCase: "#124723"
+          }
+        }
+      ];
+
+      function getCanvasCoords(evt) {
+        const rect = canvas.getBoundingClientRect();
+        return {
+          x: ((evt.clientX - rect.left) / rect.width) * CANVAS_W,
+          y: ((evt.clientY - rect.top) / rect.height) * CANVAS_H
+        };
+      }
+
+      function isOnGeneSeed(x, y) {
+        return Math.hypot(x - GENE_SEED_X, y - GENE_SEED_Y) <= GENE_SEED_HIT_R;
+      }
+
+      canvas.addEventListener("mousemove", (evt) => {
+        if (gameState === STATE.TITLE) {
+          const { x, y } = getCanvasCoords(evt);
+          geneSeedHovered = isOnGeneSeed(x, y);
+          canvas.style.cursor = geneSeedHovered ? "pointer" : "default";
+        } else {
+          geneSeedHovered = false;
+          canvas.style.cursor = "default";
+        }
+      });
+
+      canvas.addEventListener("click", (evt) => {
+        if (gameState !== STATE.TITLE) return;
+        const { x, y } = getCanvasCoords(evt);
+        if (!isOnGeneSeed(x, y)) return;
+        chapterIndex = (chapterIndex + 1) % CHAPTERS.length;
+        geneSeedPulse = 1.0;
+        const ch = CHAPTERS[chapterIndex];
+        document.title = `${ch.word} WARRIOR OF WARHAMMER`;
+        canvas.style.boxShadow = ch.canvasShadow;
+        canvas.style.borderColor = ch.canvasBorder;
+        SFX.play("pickup_powerup", 0.7);
+      });
+
       // Pre-seeded drifting embers for the title screen
       const titleEmbers = (() => {
         const rng = createRng(99041);
         const list = [];
-        const colors = ["#ff5522", "#ff9933", "#ffd24d", "#cc2211"];
         for (let i = 0; i < 38; i++) {
           list.push({
             x: rng() * CANVAS_W,
@@ -4691,7 +4843,7 @@
             size: 1.5 + rng() * 2.8,
             drift: 8 + rng() * 20,
             phase: rng() * Math.PI * 2,
-            color: colors[i % colors.length],
+            colorIdx: i % 4,
             alpha: 0.35 + rng() * 0.5
           });
         }
@@ -4700,25 +4852,27 @@
 
       function drawTitleScreen() {
         const cx = CANVAS_W * 0.5;
+        const ch = CHAPTERS[chapterIndex];
+        const fullTitle = `${ch.word} WARRIOR`;
 
-        // Deep obsidian-crimson atmospheric backdrop
+        // Deep chapter-themed atmospheric backdrop
         const bg = ctx.createLinearGradient(0, 0, 0, CANVAS_H);
-        bg.addColorStop(0, "#0a0203");
-        bg.addColorStop(0.45, "#240608");
-        bg.addColorStop(0.8, "#38090a");
-        bg.addColorStop(1, "#090102");
+        bg.addColorStop(0, ch.bgStops[0]);
+        bg.addColorStop(0.45, ch.bgStops[1]);
+        bg.addColorStop(0.8, ch.bgStops[2]);
+        bg.addColorStop(1, ch.bgStops[3]);
         ctx.fillStyle = bg;
         ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
 
         // Faint gothic cathedral arch & pillars silhouette behind title
         ctx.save();
-        ctx.fillStyle = "rgba(10, 2, 3, 0.58)";
+        ctx.fillStyle = ch.pillarFill;
         for (const px of [95, 215, 745, 865]) {
           ctx.fillRect(px - 18, 40, 36, CANVAS_H - 80);
           ctx.fillRect(px - 24, 40, 48, 18);
           ctx.fillRect(px - 24, CANVAS_H - 58, 48, 18);
         }
-        ctx.strokeStyle = "rgba(90, 18, 18, 0.4)";
+        ctx.strokeStyle = ch.archStroke;
         ctx.lineWidth = 10;
         ctx.beginPath();
         ctx.arc(cx, 250, 240, Math.PI, 0);
@@ -4728,10 +4882,10 @@
         ctx.stroke();
         ctx.restore();
 
-        // Warm radial blood-crimson glow centered behind BLOOD WARRIOR
+        // Warm radial chapter glow centered behind title
         const glow = ctx.createRadialGradient(cx, 152, 20, cx, 152, 340);
-        glow.addColorStop(0, "rgba(210, 32, 22, 0.34)");
-        glow.addColorStop(0.55, "rgba(140, 16, 12, 0.14)");
+        glow.addColorStop(0, ch.radialStops[0]);
+        glow.addColorStop(0.55, ch.radialStops[1]);
         glow.addColorStop(1, "rgba(0, 0, 0, 0)");
         ctx.fillStyle = glow;
         ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
@@ -4743,7 +4897,7 @@
           const fade = Math.min(1, ey / 80, (CANVAS_H - ey) / 60);
           ctx.save();
           ctx.globalAlpha = e.alpha * fade;
-          ctx.fillStyle = e.color;
+          ctx.fillStyle = ch.embers[e.colorIdx];
           ctx.beginPath();
           ctx.arc(ex, ey, e.size, 0, Math.PI * 2);
           ctx.fill();
@@ -4752,7 +4906,7 @@
 
         // ---- ORNATE GOTHIC BORDER ----
         // Outer dark steel frame
-        ctx.strokeStyle = "#362b27";
+        ctx.strokeStyle = ch.outerFrame;
         ctx.lineWidth = 8;
         ctx.strokeRect(14, 14, CANVAS_W - 28, CANVAS_H - 28);
 
@@ -4785,7 +4939,7 @@
           ctx.save();
           ctx.translate(ox, oy);
           ctx.scale(sx, sy);
-          ctx.fillStyle = "#2b1210";
+          ctx.fillStyle = ch.cornerFill;
           ctx.beginPath();
           ctx.moveTo(0, 0);
           ctx.lineTo(54, 0);
@@ -4815,11 +4969,11 @@
         drawCorner(14, CANVAS_H - 14, 1, -1);
         drawCorner(CANVAS_W - 14, CANVAS_H - 14, -1, -1);
 
-        // Top-center Blood Angel winged blood-drop crest breaking the top rail
+        // Top-center winged gene-seed crest breaking the top rail (clickable easter egg!)
         ctx.save();
-        ctx.translate(cx, 26);
+        ctx.translate(GENE_SEED_X, GENE_SEED_Y);
         // Dark medallion backing
-        ctx.fillStyle = "#180506";
+        ctx.fillStyle = ch.crestBg;
         ctx.beginPath();
         ctx.ellipse(0, 2, 74, 19, 0, 0, Math.PI * 2);
         ctx.fill();
@@ -4845,10 +4999,50 @@
         };
         drawWing(1);
         drawWing(-1);
-        // Center crimson blood drop gem
-        ctx.fillStyle = "#d92222";
-        ctx.strokeStyle = "#ffd24d";
-        ctx.lineWidth = 2;
+
+        // Enticing glowing aura + shimmer rings behind gene-seed gem
+        const glowWave = 0.55 + 0.45 * Math.sin(titleBlinkTimer * 3.6);
+        const hoverBoost = geneSeedHovered ? 0.25 : 0;
+        const auraR = 30 + glowWave * 10 + (geneSeedHovered ? 6 : 0);
+        const gemAura = ctx.createRadialGradient(0, 1, 4, 0, 1, auraR);
+        gemAura.addColorStop(0, `rgba(${ch.gemGlowRgb}, ${Math.min(1, 0.72 * glowWave + hoverBoost)})`);
+        gemAura.addColorStop(0.45, `rgba(${ch.gemGlowRgb}, ${Math.min(1, 0.34 * glowWave + hoverBoost * 0.5)})`);
+        gemAura.addColorStop(1, `rgba(${ch.gemGlowRgb}, 0)`);
+        ctx.fillStyle = gemAura;
+        ctx.beginPath();
+        ctx.arc(0, 1, auraR, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Subtle periodic expanding shimmer ring
+        const shimmerT = (titleBlinkTimer * 0.75) % 1;
+        ctx.save();
+        ctx.strokeStyle = `rgba(${ch.gemGlowRgb}, ${(1 - shimmerT) * (geneSeedHovered ? 0.75 : 0.48)})`;
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.arc(0, 2, 13 + shimmerT * 24, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+
+        // Energetic click burst ring
+        if (geneSeedPulse > 0) {
+          const bt = 1 - geneSeedPulse;
+          ctx.save();
+          ctx.strokeStyle = `rgba(${ch.gemGlowRgb}, ${geneSeedPulse * 0.95})`;
+          ctx.lineWidth = 3.5 * geneSeedPulse;
+          ctx.beginPath();
+          ctx.arc(0, 2, 16 + bt * 52, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.restore();
+        }
+
+        // Glowing teardrop gene-seed gem
+        const gemGrad = ctx.createRadialGradient(-2, -3, 1.5, 0, 2, 17);
+        gemGrad.addColorStop(0, ch.gemCore);
+        gemGrad.addColorStop(0.55, ch.gemFill);
+        gemGrad.addColorStop(1, ch.gemFill);
+        ctx.fillStyle = gemGrad;
+        ctx.strokeStyle = geneSeedHovered ? "#fff2b3" : "#ffd24d";
+        ctx.lineWidth = geneSeedHovered ? 2.6 : 2;
         ctx.beginPath();
         ctx.moveTo(0, -15);
         ctx.quadraticCurveTo(13, 3, 0, 17);
@@ -4856,28 +5050,49 @@
         ctx.closePath();
         ctx.fill();
         ctx.stroke();
+
+        // Glossy specular highlight inside gem
+        ctx.fillStyle = "rgba(255, 255, 255, 0.75)";
+        ctx.beginPath();
+        ctx.ellipse(-3, 0, 2.2, 5, 0.25, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Tiny pulsing 4-point sparkle glint at top edge
+        const sparkleSize = 3 + glowWave * 3 + (geneSeedHovered ? 2 : 0);
+        ctx.fillStyle = `rgba(255, 252, 230, ${0.55 + 0.45 * glowWave})`;
+        ctx.beginPath();
+        ctx.moveTo(0, -14 - sparkleSize);
+        ctx.lineTo(1.2, -14 - 1.2);
+        ctx.lineTo(sparkleSize, -14);
+        ctx.lineTo(1.2, -14 + 1.2);
+        ctx.lineTo(0, -14 + sparkleSize);
+        ctx.lineTo(-1.2, -14 + 1.2);
+        ctx.lineTo(-sparkleSize, -14);
+        ctx.lineTo(-1.2, -14 - 1.2);
+        ctx.closePath();
+        ctx.fill();
         ctx.restore();
 
         // ---- PROMINENT TITLE LAYOUT ----
         ctx.textAlign = "center";
 
-        // Massive centerpiece: BLOOD WARRIOR
+        // Massive centerpiece: BLOOD / ULTRA / DARK WARRIOR
         ctx.font = "bold 82px Impact, 'Times New Roman', serif";
         // Deep layered shadow
         ctx.fillStyle = "rgba(0, 0, 0, 0.9)";
-        ctx.fillText("BLOOD WARRIOR", cx + 6, 172);
-        ctx.fillStyle = "rgba(80, 0, 0, 0.85)";
-        ctx.fillText("BLOOD WARRIOR", cx + 3, 169);
+        ctx.fillText(fullTitle, cx + 6, 172);
+        ctx.fillStyle = ch.titleShadow;
+        ctx.fillText(fullTitle, cx + 3, 169);
 
         const titleGrad = ctx.createLinearGradient(0, 96, 0, 172);
-        titleGrad.addColorStop(0, "#ff4d36");
-        titleGrad.addColorStop(0.45, "#d61e1e");
-        titleGrad.addColorStop(1, "#700808");
+        titleGrad.addColorStop(0, ch.titleStops[0]);
+        titleGrad.addColorStop(0.45, ch.titleStops[1]);
+        titleGrad.addColorStop(1, ch.titleStops[2]);
         ctx.fillStyle = titleGrad;
-        ctx.fillText("BLOOD WARRIOR", cx, 166);
+        ctx.fillText(fullTitle, cx, 166);
         ctx.strokeStyle = "#e3b642";
         ctx.lineWidth = 2.4;
-        ctx.strokeText("BLOOD WARRIOR", cx, 166);
+        ctx.strokeText(fullTitle, cx, 166);
 
         // Forged spear-tip horizontal rules flanking "OF WARHAMMER"
         const drawSpearRule = (xStart, xEnd, tipDir) => {
@@ -4910,7 +5125,7 @@
         ctx.font = "italic bold 22px 'Times New Roman', Georgia, serif";
         ctx.fillStyle = "#e3b642";
         ctx.fillText("By Gabriel and Steve", cx, 242);
-        ctx.fillStyle = "#c92020";
+        ctx.fillStyle = ch.diamondFill;
         for (const dx of [-128, 128]) {
           ctx.beginPath();
           ctx.moveTo(cx + dx, 230);
@@ -4926,13 +5141,13 @@
         const plaqueH = 120;
         const plaqueX = cx - plaqueW * 0.5;
         const plaqueY = 268;
-        ctx.fillStyle = "rgba(10, 4, 4, 0.72)";
+        ctx.fillStyle = ch.plaqueBg;
         drawRoundedRect(ctx, plaqueX, plaqueY, plaqueW, plaqueH, 6);
         ctx.fill();
         ctx.strokeStyle = "#7a5b24";
         ctx.lineWidth = 2;
         ctx.stroke();
-        ctx.strokeStyle = "rgba(180, 40, 30, 0.35)";
+        ctx.strokeStyle = ch.plaqueInner;
         ctx.lineWidth = 1;
         ctx.strokeRect(plaqueX + 5, plaqueY + 5, plaqueW - 10, plaqueH - 10);
 
@@ -4940,13 +5155,13 @@
           { key: "A / D", label: "Move (or Arrows)", col: 0, row: 0 },
           { key: "SPACE", label: "Attack / Fire", col: 1, row: 0 },
           { key: "SHIFT", label: "Dashing Attack", col: 0, row: 1 },
-          { key: "ENTER", label: "Inferno AOE", col: 1, row: 1 }
+          { key: "ENTER", label: "Inferno", col: 1, row: 1 }
         ];
         for (const c of controls) {
           const bx = plaqueX + 26 + c.col * 270;
           const by = plaqueY + 22 + c.row * 46;
           // Keycap badge
-          ctx.fillStyle = "#2b1210";
+          ctx.fillStyle = ch.keycapFill;
           drawRoundedRect(ctx, bx, by, 78, 30, 4);
           ctx.fill();
           ctx.strokeStyle = "#e3b642";
@@ -5034,10 +5249,11 @@
       }
 
       function drawIntermission() {
+        const ch = CHAPTERS[chapterIndex];
         const bg = ctx.createLinearGradient(0, 0, 0, CANVAS_H);
-        bg.addColorStop(0, "#120303");
-        bg.addColorStop(0.55, "#3b0a0a");
-        bg.addColorStop(1, "#0d0202");
+        bg.addColorStop(0, ch.intermissionBg[0]);
+        bg.addColorStop(0.55, ch.intermissionBg[1]);
+        bg.addColorStop(1, ch.intermissionBg[2]);
         ctx.fillStyle = bg;
         ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
 
@@ -5061,7 +5277,7 @@
         ctx.fillText("INTERMISSION — Solve the problem to continue", CANVAS_W * 0.5, 155);
 
         // Divider line
-        ctx.strokeStyle = "#8a1c1c";
+        ctx.strokeStyle = ch.intermissionDivider;
         ctx.lineWidth = 2;
         ctx.beginPath();
         ctx.moveTo(CANVAS_W * 0.5 - 240, 178);
@@ -5170,6 +5386,9 @@
 
       function update(dt) {
         titleBlinkTimer += dt;
+        if (geneSeedPulse > 0) {
+          geneSeedPulse = Math.max(0, geneSeedPulse - dt * 1.8);
+        }
 
         // Global SFX mute toggle (works in all states)
         if (input.wasPressed("KeyM")) {
@@ -5178,6 +5397,8 @@
 
         if (gameState === STATE.TITLE) {
           if (input.wasPressed("Enter", "NumpadEnter", "Space")) {
+            geneSeedHovered = false;
+            canvas.style.cursor = "default";
             startLevel(DEV_LEVEL_INDEX);
             gameState = STATE.PLAYING;
           }
