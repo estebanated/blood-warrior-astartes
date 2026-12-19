@@ -364,8 +364,16 @@
         }
       };
 
+      let activeInputMode = "keyboard"; // "keyboard" | "gamepad"
+      let activeGamepadIndex = null;
+      let gamepadConnected = false;
+      let gamepadConnectGrace = 0;
+
       window.addEventListener("keydown", (e) => {
         if (GAME_KEYS.has(e.code)) e.preventDefault();
+        if (activeInputMode !== "keyboard") {
+          activeInputMode = "keyboard";
+        }
         if (!e.repeat && !input.held.has(e.code)) {
           input.justPressed.add(e.code);
         }
@@ -378,6 +386,179 @@
       });
 
       window.addEventListener("blur", () => input.clear());
+
+      // ============================================================
+      // WEB GAMEPAD SUPPORT (auto-connect & seamless keyboard takeover)
+      // ============================================================
+      const gamepad = {
+        STICK_DEADZONE: 0.25,
+        TAKEOVER_DEADZONE: 0.35,
+        TRIGGER_THRESHOLD: 0.35,
+        prevButtons: [],
+        prevActions: { left: false, right: false, attack: false, dash: false, special: false, start: false },
+        held: { left: false, right: false, attack: false, dash: false, special: false, start: false },
+        justPressed: { left: false, right: false, attack: false, dash: false, special: false, start: false, any: false },
+        justActivatedThisFrame: false,
+        btn(gp, i) {
+          return !!(gp.buttons && gp.buttons[i] && (gp.buttons[i].pressed || gp.buttons[i].value > this.TRIGGER_THRESHOLD));
+        },
+        hasAnyActivity(gp) {
+          if (gp.buttons) {
+            for (let i = 0; i < gp.buttons.length; i++) {
+              if (this.btn(gp, i)) return true;
+            }
+          }
+          if (gp.axes) {
+            for (let i = 0; i < Math.min(4, gp.axes.length); i++) {
+              if (Math.abs(gp.axes[i] || 0) > this.TAKEOVER_DEADZONE) return true;
+            }
+          }
+          return false;
+        },
+        isHeld(action) {
+          return !!this.held[action];
+        },
+        wasPressed(action) {
+          return !!this.justPressed[action];
+        },
+        clear() {
+          for (const k of Object.keys(this.held)) {
+            this.held[k] = false;
+            this.prevActions[k] = false;
+          }
+          for (const k of Object.keys(this.justPressed)) {
+            this.justPressed[k] = false;
+          }
+          this.prevButtons = [];
+          this.justActivatedThisFrame = false;
+        },
+        poll() {
+          this.justActivatedThisFrame = false;
+          for (const k of Object.keys(this.justPressed)) {
+            this.justPressed[k] = false;
+          }
+
+          let pads = [];
+          try {
+            pads = navigator.getGamepads ? navigator.getGamepads() : [];
+          } catch (_) {
+            pads = [];
+          }
+
+          let anyConnected = false;
+          let fallbackIdx = null;
+          let activeActivityIdx = null;
+          for (let i = 0; i < pads.length; i++) {
+            const p = pads[i];
+            if (!p || !p.connected) continue;
+            anyConnected = true;
+            if (fallbackIdx === null) fallbackIdx = p.index;
+            if (activeActivityIdx === null && this.hasAnyActivity(p)) {
+              activeActivityIdx = p.index;
+            }
+          }
+
+          if (activeActivityIdx !== null) {
+            activeGamepadIndex = activeActivityIdx;
+          } else if (activeGamepadIndex === null || !pads[activeGamepadIndex] || !pads[activeGamepadIndex].connected) {
+            activeGamepadIndex = fallbackIdx;
+          }
+
+          gamepadConnected = anyConnected;
+          const gp = activeGamepadIndex !== null ? pads[activeGamepadIndex] : null;
+          if (!gp || !gp.connected) {
+            this.clear();
+            if (activeInputMode === "gamepad") {
+              activeInputMode = "keyboard";
+            }
+            return;
+          }
+
+          let anyButtonJustPressed = false;
+          const btnCount = gp.buttons ? gp.buttons.length : 0;
+          const curButtons = new Array(btnCount);
+          for (let i = 0; i < btnCount; i++) {
+            const pressed = this.btn(gp, i);
+            curButtons[i] = pressed;
+            if (pressed && !this.prevButtons[i]) {
+              anyButtonJustPressed = true;
+            }
+          }
+
+          const ax0 = (gp.axes && gp.axes[0]) || 0;
+          const ax1 = (gp.axes && gp.axes[1]) || 0;
+          const ax2 = (gp.axes && gp.axes[2]) || 0;
+          const ax3 = (gp.axes && gp.axes[3]) || 0;
+          const stickTakeover =
+            Math.abs(ax0) > this.TAKEOVER_DEADZONE ||
+            Math.abs(ax1) > this.TAKEOVER_DEADZONE ||
+            Math.abs(ax2) > this.TAKEOVER_DEADZONE ||
+            Math.abs(ax3) > this.TAKEOVER_DEADZONE;
+
+          const next = {
+            left: this.btn(gp, 14) || ax0 < -this.STICK_DEADZONE || ax2 < -this.STICK_DEADZONE,
+            right: this.btn(gp, 15) || ax0 > this.STICK_DEADZONE || ax2 > this.STICK_DEADZONE,
+            attack: this.btn(gp, 4) || this.btn(gp, 5) || this.btn(gp, 6) || this.btn(gp, 7),
+            dash: this.btn(gp, 0) || this.btn(gp, 1),
+            special: this.btn(gp, 2) || this.btn(gp, 3),
+            start: this.btn(gp, 9)
+          };
+
+          for (const k of Object.keys(next)) {
+            this.justPressed[k] = next[k] && !this.prevActions[k];
+          }
+          this.justPressed.any = anyButtonJustPressed;
+          this.held = next;
+          this.prevActions = { ...next };
+          this.prevButtons = curButtons;
+
+          if (activeInputMode !== "gamepad" && (anyButtonJustPressed || stickTakeover)) {
+            activeInputMode = "gamepad";
+            input.clear();
+            this.justActivatedThisFrame = true;
+            if (typeof gameState !== "undefined" && gameState === STATE.TITLE) {
+              gamepadConnectGrace = 0.25;
+              SFX.play("pickup_powerup", 0.45);
+            }
+          }
+        }
+      };
+
+      window.addEventListener("gamepadconnected", (e) => {
+        gamepadConnected = true;
+        activeGamepadIndex = e.gamepad.index;
+        if (typeof gameState !== "undefined" && gameState === STATE.TITLE && activeInputMode !== "gamepad") {
+          activeInputMode = "gamepad";
+          gamepadConnectGrace = 0.25;
+          SFX.play("pickup_powerup", 0.45);
+        }
+      });
+
+      window.addEventListener("gamepaddisconnected", (e) => {
+        if (activeGamepadIndex === e.gamepad.index) {
+          activeGamepadIndex = null;
+          let pads = [];
+          try {
+            pads = navigator.getGamepads ? navigator.getGamepads() : [];
+          } catch (_) {
+            pads = [];
+          }
+          let found = null;
+          for (let i = 0; i < pads.length; i++) {
+            if (pads[i] && pads[i].connected) {
+              found = pads[i].index;
+              break;
+            }
+          }
+          if (found !== null) {
+            activeGamepadIndex = found;
+            gamepadConnected = true;
+          } else {
+            gamepadConnected = false;
+            activeInputMode = "keyboard";
+          }
+        }
+      });
 
       // ============================================================
       // SEEDED RANDOM & BACKGROUND SILHOUETTES
@@ -1638,8 +1819,14 @@
           return;
         }
 
-        // Trigger Special 1: Dash (Shift) — disabled while inside Tank
-        if (player.tankTimer <= 0 && input.wasPressed("ShiftLeft", "ShiftRight") && player.dashCooldown <= 0) {
+        const usePad = activeInputMode === "gamepad";
+
+        // Trigger Special 1: Dash (Shift / A or B) — disabled while inside Tank
+        if (
+          player.tankTimer <= 0 &&
+          (usePad ? gamepad.wasPressed("dash") : input.wasPressed("ShiftLeft", "ShiftRight")) &&
+          player.dashCooldown <= 0
+        ) {
           player.dashTimer = DASH_DURATION;
           player.dashCooldown = DASH_COOLDOWN;
           player.dashDir = player.facing;
@@ -1652,8 +1839,11 @@
           return;
         }
 
-        // Trigger Special 2: Chapter AOE (Enter) — Inferno / Ultraslash / Deathwing
-        if (input.wasPressed("Enter", "NumpadEnter") && player.infernoCooldown <= 0) {
+        // Trigger Special 2: Chapter AOE (Enter / X or Y) — Inferno / Ultraslash / Deathwing
+        if (
+          (usePad ? gamepad.wasPressed("special") : input.wasPressed("Enter", "NumpadEnter")) &&
+          player.infernoCooldown <= 0
+        ) {
           const sp = CHAPTERS[chapterIndex].special;
           player.infernoCooldown = INFERNO_COOLDOWN;
           player.infernoFlash = 0.3;
@@ -1693,8 +1883,8 @@
           }
         }
 
-        // Trigger primary attack (Space): Tank shell / Bolter / Melta / Chainsword
-        if (input.wasPressed("Space") && player.meleeCooldown <= 0) {
+        // Trigger primary attack (Space / Shoulder buttons): Tank shell / Bolter / Melta / Chainsword
+        if ((usePad ? gamepad.wasPressed("attack") : input.wasPressed("Space")) && player.meleeCooldown <= 0) {
           if (player.tankTimer > 0) {
             const pcx = player.x + player.w * 0.5;
             const mx = pcx + player.facing * 56;
@@ -1825,8 +2015,8 @@
 
         // Movement input (half speed while swinging; tank uses its own speed)
         let moveDir = 0;
-        if (input.isHeld("KeyA", "ArrowLeft")) moveDir -= 1;
-        if (input.isHeld("KeyD", "ArrowRight")) moveDir += 1;
+        if (usePad ? gamepad.isHeld("left") : input.isHeld("KeyA", "ArrowLeft")) moveDir -= 1;
+        if (usePad ? gamepad.isHeld("right") : input.isHeld("KeyD", "ArrowRight")) moveDir += 1;
 
         const baseSpeed = player.tankTimer > 0 ? PLAYER_TANK_SPEED : PLAYER_SPEED;
         const speedMult = player.meleeTimer > 0 && player.tankTimer <= 0 ? 0.5 : 1.0;
@@ -5030,8 +5220,16 @@
         };
 
         const sp = CHAPTERS[chapterIndex].special;
-        drawCooldownBar(padY + 30, "SHIFT: DASH", player.dashCooldown, DASH_COOLDOWN, "#c43025", "#5e1c17");
-        drawCooldownBar(padY + 54, sp.hudLabel, player.infernoCooldown, INFERNO_COOLDOWN, sp.hudReady, sp.hudCharge);
+        const usePadHud = activeInputMode === "gamepad";
+        drawCooldownBar(padY + 30, usePadHud ? "A/B: DASH" : "SHIFT: DASH", player.dashCooldown, DASH_COOLDOWN, "#c43025", "#5e1c17");
+        drawCooldownBar(
+          padY + 54,
+          usePadHud ? `X/Y: ${sp.titleLabel.toUpperCase()}` : sp.hudLabel,
+          player.infernoCooldown,
+          INFERNO_COOLDOWN,
+          sp.hudReady,
+          sp.hudCharge
+        );
 
         // Stacked active status bars (Shield / Tank / Bolter / Melta)
         let statusY = padY + 78;
@@ -5143,6 +5341,17 @@
         ctx.fillRect(padX, CANVAS_H - 30, 108, 20);
         ctx.fillStyle = SFX.muted ? "#ff7777" : "#d9c8b8";
         ctx.fillText(SFX.muted ? "[M] SFX: OFF" : "[M] SFX: ON", padX + 8, CANVAS_H - 16);
+        ctx.restore();
+
+        // Active input device badge (bottom-right)
+        ctx.save();
+        ctx.textAlign = "right";
+        ctx.font = "bold 12px 'Trebuchet MS', Arial, sans-serif";
+        ctx.fillStyle = "rgba(0, 0, 0, 0.55)";
+        const ctrlW = 128;
+        ctx.fillRect(CANVAS_W - padX - ctrlW, CANVAS_H - 30, ctrlW, 20);
+        ctx.fillStyle = usePadHud ? "#5dff7a" : "#d9c8b8";
+        ctx.fillText(usePadHud ? "CTRL: GAMEPAD" : "CTRL: KEYBOARD", CANVAS_W - padX - 8, CANVAS_H - 16);
         ctx.restore();
       }
 
@@ -5635,11 +5844,11 @@
           ctx.fill();
         }
 
-        // ---- TWO-COLUMN DARK IRON CONTROLS PLAQUE ----
-        const plaqueW = 560;
-        const plaqueH = 120;
+        // ---- SIDE-BY-SIDE KEYBOARD + CONTROLLER PLAQUE ----
+        const plaqueW = 780;
+        const plaqueH = 154;
         const plaqueX = cx - plaqueW * 0.5;
-        const plaqueY = 268;
+        const plaqueY = 258;
         ctx.fillStyle = ch.plaqueBg;
         drawRoundedRect(ctx, plaqueX, plaqueY, plaqueW, plaqueH, 6);
         ctx.fill();
@@ -5650,41 +5859,130 @@
         ctx.lineWidth = 1;
         ctx.strokeRect(plaqueX + 5, plaqueY + 5, plaqueW - 10, plaqueH - 10);
 
-        const controls = [
-          { key: "A / D", label: "Move (or Arrows)", col: 0, row: 0 },
-          { key: "SPACE", label: "Attack / Fire", col: 1, row: 0 },
-          { key: "SHIFT", label: "Dashing Attack", col: 0, row: 1 },
-          { key: "ENTER", label: ch.special.titleLabel, col: 1, row: 1 }
-        ];
-        for (const c of controls) {
-          const bx = plaqueX + 26 + c.col * 270;
-          const by = plaqueY + 22 + c.row * 46;
-          // Keycap badge
-          ctx.fillStyle = ch.keycapFill;
-          drawRoundedRect(ctx, bx, by, 78, 30, 4);
+        // Subtle active-panel tint & border
+        const kbActive = activeInputMode === "keyboard";
+        const padActive = activeInputMode === "gamepad";
+        const halfW = plaqueW * 0.5;
+
+        ctx.save();
+        if (kbActive) {
+          ctx.fillStyle = "rgba(227, 182, 66, 0.08)";
+          drawRoundedRect(ctx, plaqueX + 7, plaqueY + 7, halfW - 10, plaqueH - 14, 4);
           ctx.fill();
-          ctx.strokeStyle = "#e3b642";
-          ctx.lineWidth = 1.6;
+          ctx.strokeStyle = "rgba(227, 182, 66, 0.55)";
+          ctx.lineWidth = 1.4;
           ctx.stroke();
-          ctx.font = "bold 14px 'Trebuchet MS', Arial, sans-serif";
-          ctx.fillStyle = "#fff4dc";
-          ctx.textAlign = "center";
-          ctx.fillText(c.key, bx + 39, by + 20);
-          // Action label
-          ctx.font = "bold 17px 'Trebuchet MS', Arial, sans-serif";
-          ctx.fillStyle = "#e8d7c5";
-          ctx.textAlign = "left";
-          ctx.fillText(c.label, bx + 92, by + 21);
         }
+        if (padActive) {
+          ctx.fillStyle = "rgba(93, 255, 122, 0.08)";
+          drawRoundedRect(ctx, plaqueX + halfW + 3, plaqueY + 7, halfW - 10, plaqueH - 14, 4);
+          ctx.fill();
+          ctx.strokeStyle = "rgba(93, 255, 122, 0.55)";
+          ctx.lineWidth = 1.4;
+          ctx.stroke();
+        }
+        ctx.restore();
+
+        // Vertical gold divider between Keyboard and Controller
+        ctx.strokeStyle = "#7a5b24";
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.moveTo(cx, plaqueY + 12);
+        ctx.lineTo(cx, plaqueY + plaqueH - 12);
+        ctx.stroke();
+
+        // Panel headers + active/connection status pills
+        const drawPanelHeader = (panelX, title, pillText, pillBg, pillBorder, pillColor) => {
+          ctx.textAlign = "left";
+          ctx.font = "bold 14px Georgia, 'Times New Roman', serif";
+          ctx.fillStyle = "#e3b642";
+          ctx.fillText(title, panelX + 22, plaqueY + 26);
+
+          ctx.font = "bold 10px 'Trebuchet MS', Arial, sans-serif";
+          const pillW = Math.max(58, ctx.measureText(pillText).width + 16);
+          const pillX = panelX + halfW - 22 - pillW;
+          const pillY = plaqueY + 13;
+          ctx.fillStyle = pillBg;
+          drawRoundedRect(ctx, pillX, pillY, pillW, 18, 9);
+          ctx.fill();
+          ctx.strokeStyle = pillBorder;
+          ctx.lineWidth = 1.2;
+          ctx.stroke();
+          ctx.fillStyle = pillColor;
+          ctx.textAlign = "center";
+          ctx.fillText(pillText, pillX + pillW * 0.5, pillY + 12.5);
+        };
+
+        drawPanelHeader(
+          plaqueX,
+          "KEYBOARD",
+          kbActive ? "ACTIVE" : "PRESS ANY KEY",
+          kbActive ? "rgba(25, 92, 42, 0.85)" : "rgba(40, 34, 30, 0.7)",
+          kbActive ? "#5dff7a" : "#70655c",
+          kbActive ? "#8cff9f" : "#b8ada2"
+        );
+        drawPanelHeader(
+          plaqueX + halfW,
+          "CONTROLLER",
+          padActive ? "ACTIVE" : gamepadConnected ? "CONNECTED" : "PRESS ANY BUTTON",
+          padActive ? "rgba(25, 92, 42, 0.85)" : gamepadConnected ? "rgba(95, 72, 18, 0.85)" : "rgba(40, 34, 30, 0.7)",
+          padActive ? "#5dff7a" : gamepadConnected ? "#e3b642" : "#70655c",
+          padActive ? "#8cff9f" : gamepadConnected ? "#ffe07d" : "#b8ada2"
+        );
+
+        const kbControls = [
+          { key: "A / D  ← / →", label: "Move" },
+          { key: "SPACE", label: "Attack / Fire" },
+          { key: "SHIFT", label: "Dashing Attack" },
+          { key: "ENTER", label: ch.special.titleLabel }
+        ];
+        const padControls = [
+          { key: "STICK / D-PAD", label: "Move" },
+          { key: "LB / RB / LT / RT", label: "Attack / Fire" },
+          { key: "A / B", label: "Dashing Attack" },
+          { key: "X / Y", label: ch.special.titleLabel }
+        ];
+
+        const drawControlColumn = (panelX, rows) => {
+          const badgeW = 128;
+          const badgeH = 22;
+          for (let i = 0; i < rows.length; i++) {
+            const c = rows[i];
+            const bx = panelX + 22;
+            const by = plaqueY + 42 + i * 27;
+            ctx.fillStyle = ch.keycapFill;
+            drawRoundedRect(ctx, bx, by, badgeW, badgeH, 4);
+            ctx.fill();
+            ctx.strokeStyle = "#e3b642";
+            ctx.lineWidth = 1.3;
+            ctx.stroke();
+
+            ctx.font = "bold 11.5px 'Trebuchet MS', Arial, sans-serif";
+            ctx.fillStyle = "#fff4dc";
+            ctx.textAlign = "center";
+            ctx.fillText(c.key, bx + badgeW * 0.5, by + 15);
+
+            ctx.font = "bold 15px 'Trebuchet MS', Arial, sans-serif";
+            ctx.fillStyle = "#e8d7c5";
+            ctx.textAlign = "left";
+            ctx.fillText(c.label, bx + badgeW + 14, by + 16);
+          }
+        };
+
+        drawControlColumn(plaqueX, kbControls);
+        drawControlColumn(plaqueX + halfW, padControls);
 
         // Blinking start prompt
         ctx.textAlign = "center";
         if (Math.floor(titleBlinkTimer * 2.2) % 2 === 0) {
+          const startPrompt = padActive
+            ? "PRESS A OR START TO START"
+            : "PRESS ENTER OR SPACE TO START";
           ctx.font = "bold 26px Impact, 'Times New Roman', serif";
           ctx.fillStyle = "#000";
-          ctx.fillText("PRESS ENTER OR SPACE TO START", cx + 2, 452);
+          ctx.fillText(startPrompt, cx + 2, 458);
           ctx.fillStyle = "#ffdd55";
-          ctx.fillText("PRESS ENTER OR SPACE TO START", cx, 450);
+          ctx.fillText(startPrompt, cx, 456);
         }
 
         // Subtle SFX mute indicator tucked cleanly inside the bottom-left border
@@ -5693,6 +5991,10 @@
         ctx.font = "bold 12px 'Trebuchet MS', Arial, sans-serif";
         ctx.fillStyle = SFX.muted ? "#ff7777" : "#d9c8b8";
         ctx.fillText(SFX.muted ? "[M] SFX: OFF" : "[M] SFX: ON", 46, CANVAS_H - 42);
+        // Active input indicator tucked inside the bottom-right border
+        ctx.textAlign = "right";
+        ctx.fillStyle = padActive ? "#5dff7a" : "#d9c8b8";
+        ctx.fillText(padActive ? "INPUT: CONTROLLER" : "INPUT: KEYBOARD", CANVAS_W - 46, CANVAS_H - 42);
         ctx.restore();
       }
 
@@ -5827,7 +6129,10 @@
           if (Math.floor(titleBlinkTimer * 2.2) % 2 === 0) {
             ctx.font = "bold 24px Impact, 'Times New Roman', serif";
             ctx.fillStyle = "#ffdd55";
-            ctx.fillText(`PRESS ENTER TO BEGIN LEVEL ${currentLevel + 2}`, CANVAS_W * 0.5, 468);
+            const nextPrompt = activeInputMode === "gamepad"
+              ? `PRESS A / START FOR LEVEL ${currentLevel + 2}`
+              : `PRESS ENTER TO BEGIN LEVEL ${currentLevel + 2}`;
+            ctx.fillText(nextPrompt, CANVAS_W * 0.5, 468);
           }
         } else {
           if (isWrong) {
@@ -5843,17 +6148,18 @@
       }
 
       function drawEndOverlay(state) {
+        const usePadEnd = activeInputMode === "gamepad";
         let heading = "YOU HAVE FALLEN";
         let headingColor = "#e32626";
         let sub = "The Greenskin Tide Prevails...";
-        let prompt = "PRESS ENTER TO RESTART";
+        let prompt = usePadEnd ? "PRESS A OR START TO RESTART" : "PRESS ENTER TO RESTART";
         let tint = "rgba(35, 0, 0, 0.72)";
 
         if (state === STATE.VICTORY) {
           heading = "VICTORY";
           headingColor = "#ffd24d";
           sub = "The Emperor Protects";
-          prompt = "PRESS ENTER TO PLAY AGAIN";
+          prompt = usePadEnd ? "PRESS A OR START TO PLAY AGAIN" : "PRESS ENTER TO PLAY AGAIN";
           tint = "rgba(20, 10, 0, 0.68)";
         }
 
@@ -5884,6 +6190,10 @@
       let lastTime = 0;
 
       function update(dt) {
+        gamepad.poll();
+        if (gamepadConnectGrace > 0) {
+          gamepadConnectGrace = Math.max(0, gamepadConnectGrace - dt);
+        }
         titleBlinkTimer += dt;
         if (geneSeedPulse > 0) {
           geneSeedPulse = Math.max(0, geneSeedPulse - dt * 1.8);
@@ -5895,7 +6205,14 @@
         }
 
         if (gameState === STATE.TITLE) {
-          if (input.wasPressed("Enter", "NumpadEnter", "Space")) {
+          const kbStart = activeInputMode === "keyboard" && input.wasPressed("Enter", "NumpadEnter", "Space");
+          const padStart =
+            activeInputMode === "gamepad" &&
+            (gamepad.wasPressed("start") ||
+              (!gamepad.justActivatedThisFrame &&
+                gamepadConnectGrace <= 0 &&
+                (gamepad.wasPressed("dash") || gamepad.wasPressed("attack") || gamepad.wasPressed("special"))));
+          if (kbStart || padStart) {
             geneSeedHovered = false;
             canvas.style.cursor = "default";
             startLevel(DEV_LEVEL_INDEX);
@@ -5932,7 +6249,7 @@
                 }
               }
             }
-          } else if (input.wasPressed("Enter", "NumpadEnter")) {
+          } else if (input.wasPressed("Enter", "NumpadEnter") || gamepad.wasPressed("dash") || gamepad.wasPressed("start")) {
             startLevel(currentLevel + 1);
             gameState = STATE.PLAYING;
           }
@@ -5943,7 +6260,7 @@
           // Keep gibs and particles settling gently behind overlay
           updateGibs(dt);
           updateParticles(dt);
-          if (input.wasPressed("Enter", "NumpadEnter")) {
+          if (input.wasPressed("Enter", "NumpadEnter") || gamepad.wasPressed("dash") || gamepad.wasPressed("start")) {
             startLevel(gameState === STATE.VICTORY ? 0 : currentLevel);
             gameState = STATE.PLAYING;
           }
