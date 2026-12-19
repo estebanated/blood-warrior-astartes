@@ -1,0 +1,25 @@
+BLOOD WARRIOR OF WARHAMMER — Sound Effects Credits
+====================================================
+
+Currently integrated audio files (all 24 files in sfx/*.wav):
+  Procedurally synthesized (44.1 kHz, 16-bit mono PCM WAV) specifically for
+  this game using Python stdlib (wave, math, struct, random) so every effect
+  works offline on both http:// and file:// with zero external dependencies.
+
+  Files generated:
+    bolter.wav, chainsword.wav, dash.wav, defeat.wav, evaporate.wav, gib.wav,
+    hit.wav, inferno.wav, math_correct.wav, math_wrong.wav, melta.wav,
+    ork_death.wav, ork_gun.wav, parry.wav, pickup_big_medkit.wav,
+    pickup_medkit.wav, pickup_powerup.wav, pickup_tank.wav, player_hit.wav,
+    shield_block.wav, tank_aoe.wav, tank_fire.wav, trapdoor.wav, victory.wav
+
+Researched CC0 (Public Domain) sources for optional manual swap-ins:
+  Note: Automated download from Kenney.nl returned HTTP 403 Forbidden, so all
+  slots below were filled with generated WAV files instead. You can drop any
+  replacement file into sfx/ with the same filename to swap it in instantly.
+
+  - Kenney Impact Sounds (CC0): https://kenney.nl/assets/impact-sounds
+  - Kenney Sci-Fi Sounds (CC0): https://kenney.nl/assets/sci-fi-sounds
+  - Kenney RPG Audio (CC0):     https://kenney.nl/assets/rpg-audio
+  - SpritePilot Free SFX (CC0): https://spritepilot.com
+  - OpenGameArt.org (CC0 filter): https://opengameart.org/artspages

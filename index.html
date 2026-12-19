@@ -1,0 +1,5187 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>BLOOD WARRIOR OF WARHAMMER</title>
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+    html, body {
+      width: 100%;
+      height: 100%;
+      background: #000;
+      overflow: hidden;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-family: "Times New Roman", Georgia, serif;
+      user-select: none;
+    }
+    #game {
+      display: block;
+      background: #120606;
+      max-width: 100vw;
+      max-height: 100vh;
+      width: 100vw;
+      height: auto;
+      aspect-ratio: 16 / 9;
+      box-shadow: 0 0 40px rgba(180, 20, 20, 0.35);
+      border: 1px solid #3a1212;
+    }
+    @media (min-aspect-ratio: 16/9) {
+      #game {
+        width: auto;
+        height: 100vh;
+      }
+    }
+  </style>
+</head>
+<body>
+  <canvas id="game" width="960" height="540"></canvas>
+
+  <script>
+    (() => {
+      "use strict";
+
+      // ============================================================
+      // CONSTANTS (tune gameplay here)
+      // ============================================================
+      const CANVAS_W = 960;
+      const CANVAS_H = 540;
+
+      const WORLD_WIDTH = 3000;
+      const GROUND_Y = 460;
+      const GRAVITY = 1500;
+      const MAX_DT = 0.05;
+
+      // Player tuning
+      const PLAYER_W = 40;
+      const PLAYER_H = 70;
+      const PLAYER_MAX_HP = 10;
+      const PLAYER_SPEED = 260;
+      const PLAYER_HIT_INVULN = 0.8;
+
+      // Melee (Space)
+      const MELEE_DURATION = 0.35;
+      const MELEE_ACTIVE_START = 0.08;
+      const MELEE_ACTIVE_END = 0.2;
+      const MELEE_RANGE_W = 72;
+      const MELEE_RANGE_H = 60;
+      const MELEE_DAMAGE = 1;
+      const MELEE_KNOCKBACK = 250;
+
+      // Special 1: Dash (Shift)
+      const DASH_DURATION = 0.25;
+      const DASH_SPEED = 900;
+      const DASH_COOLDOWN = 2.5;
+      const DASH_DAMAGE = 2;
+      const DASH_KNOCKBACK = 460;
+      const DASH_POP_VY = -240;
+
+      // Special 2: Inferno AOE (Enter)
+      const INFERNO_RADIUS = 180;
+      const INFERNO_DAMAGE = 3;
+      const INFERNO_KNOCKBACK = 560;
+      const INFERNO_POP_VY = -320;
+      const INFERNO_COOLDOWN = 6.0;
+      const INFERNO_SHAKE = 0.3;
+
+      // Ork tuning
+      const ORK_BASE_W = 46;
+      const ORK_BASE_H = 60;
+      const ORK_MAX_HP = 1;
+      const ORK_ATTACK_RANGE = 45;
+      const ORK_WINDUP = 0.4;
+      const ORK_ATTACK_COOLDOWN = 1.2;
+      const ORK_STUN_TIME = 0.3;
+      const ORK_DEATH_TIME = 0.5;
+      const ORK_DAMAGE = 1;
+
+      // Gretchin (Grot) tuning — small, fast, spawns in Level 4
+      const GRETCHIN_W = 28;
+      const GRETCHIN_H = 38;
+      const GRETCHIN_HP = 1;
+      const GRETCHIN_SPEED_MIN = 165;
+      const GRETCHIN_SPEED_MAX = 205;
+      const GRETCHIN_ATTACK_RANGE = 34;
+      const GRETCHIN_WINDUP = 0.22;
+      const GRETCHIN_ATTACK_COOLDOWN = 0.65;
+      const GRETCHIN_DAMAGE = 1;
+
+      // Big Ork ("Mega Nob") tuning — spawns in Level 2+
+      const BIG_ORK_W = 70;
+      const BIG_ORK_H = 92;
+      const BIG_ORK_HP = 4.48; // reduced 20% from 5.6
+      const BIG_ORK_DAMAGE = 3;
+      const BIG_ORK_SPEED_MIN = 60;
+      const BIG_ORK_SPEED_MAX = 80;
+      const BIG_ORK_WINDUP = 0.6;
+      const BIG_ORK_ATTACK_RANGE = 62;
+      const BIG_ORK_KNOCKBACK_MULT = 0.35;
+
+      // Big Ork gun tuning
+      const GUN_RANGE_MIN = 180;
+      const GUN_RANGE_MAX = 650;
+      const GUN_COOLDOWN_MIN = 2.5;
+      const GUN_COOLDOWN_MAX = 4.0;
+      const GUN_AIM_TIME = 0.5;
+      const BULLET_SPEED = 460;
+      const BULLET_DAMAGE = 1;
+
+      // Ork Tank tuning — ranged only, spawns in Level 3
+      const TANK_W = 112;
+      const TANK_H = 68;
+      const TANK_HP = 9;
+      const TANK_SPEED_MIN = 42;
+      const TANK_SPEED_MAX = 58;
+      const TANK_KNOCKBACK_MULT = 0.1;
+      const TANK_RANGE_MIN = 80;
+      const TANK_STANDOFF_MIN = 190;
+      const TANK_STANDOFF_MAX = 380;
+      const TANK_RANGE_MAX = 720;
+      const TANK_GUN_COOLDOWN_MIN = 2.2;
+      const TANK_GUN_COOLDOWN_MAX = 3.4;
+      const TANK_AIM_TIME = 0.65;
+      const TANK_SHELL_SPEED = 390;
+      const TANK_SHELL_DAMAGE = 2;
+      const TANK_SPAWN_CHANCE = 1 / 30; // ~1 in 30 enemies on Level 3+
+
+      // Item pickup tuning
+      const SHIELD_DURATION = 10.0;
+      const MEDKIT_HEAL = 5;
+      const BIG_MEDKIT_HEAL = 10;
+      const BIG_MEDKIT_SIZE = 36;
+      const ITEM_SIZE = 28;
+      const ITEM_LIFETIME = 22.0;
+      const ITEM_SPAWN_FIRST = 9.0;
+      const ITEM_SPAWN_MIN = 13.0;
+      const ITEM_SPAWN_MAX = 19.0;
+      const MAX_GROUND_ITEMS = 4;
+
+      // Player Tank pickup (10s)
+      const PLAYER_TANK_DURATION = 10.0;
+      const PLAYER_TANK_W = 104;
+      const PLAYER_TANK_H = 66;
+      const PLAYER_TANK_SPEED = 200;
+      const PLAYER_TANK_FIRE_COOLDOWN = 0.65;
+      const PLAYER_TANK_SHELL_VX = 480;
+      const PLAYER_TANK_SHELL_VY = -370;
+      const PLAYER_TANK_SHELL_GRAVITY = 1050;
+      const PLAYER_TANK_AOE_RADIUS = Math.round(105 * Math.sqrt(1.5)); // 129 (+50% circular area)
+      const PLAYER_TANK_DAMAGE = 6;
+
+      // Rare Bolter pickup (15 shots, same damage rate as sword, gibs small Orks)
+      const BOLTER_AMMO = 15;
+      const BOLTER_COOLDOWN = MELEE_DURATION; // 0.35s, same rate as sword
+      const BOLTER_DAMAGE = MELEE_DAMAGE;     // 1 dmg, same DPS as sword
+      const BOLTER_SPEED = 780;
+
+      // Rarer Melta Gun pickup (instant medium-range heavy blast + evaporation death)
+      const MELTA_AMMO = 5;
+      const MELTA_COOLDOWN = 0.6;
+      const MELTA_RANGE = 250;
+      const MELTA_DAMAGE = 7; // 1-shots normal (1) & Big Ork (5.6); leaves full-HP Tank (9) at 2 HP
+      const EVAPORATE_DURATION = 0.65;
+
+      // Levels — tunable base enemy count & per-round multiplier
+      const LEVEL_BASE_ENEMIES = 20;
+      const LEVEL_ENEMY_MULTIPLIER = 1.5;
+      const LEVEL_DEFS = [
+        { name: "LEVEL 1", maxAlive: 12, bigOrkChance: 0,    tankChance: 0,                 gretchinChance: 0 },
+        { name: "LEVEL 2", maxAlive: 16, bigOrkChance: 0.2,  tankChance: 0,                 gretchinChance: 0 },
+        { name: "LEVEL 3", maxAlive: 20, bigOrkChance: 0.2,  tankChance: TANK_SPAWN_CHANCE, gretchinChance: 0 },
+        { name: "LEVEL 4", maxAlive: 22, bigOrkChance: 0.18, tankChance: TANK_SPAWN_CHANCE, gretchinChance: 0.35 }
+      ];
+      const LEVELS = LEVEL_DEFS.map((def, idx) => ({
+        ...def,
+        total: Math.round(LEVEL_BASE_ENEMIES * Math.pow(LEVEL_ENEMY_MULTIPLIER, idx))
+      }));
+      // Totals: L1=20, L2=30, L3=45, L4=68
+
+      // Spawner tuning
+      const INITIAL_ORK_COUNT = 3;
+      const SPAWN_INTERVAL_START = 1.6;
+      const SPAWN_INTERVAL_MIN = 0.8;
+      const SPAWN_WEIGHT_LEFT = 0.32;
+      const SPAWN_WEIGHT_RIGHT = 0.32;
+      const SPAWN_WEIGHT_TOP = 0.16; // remaining 0.20 is ground trap door
+
+      // Ground trap door spawn tuning
+      const TRAPDOOR_WARN_TIME = 0.4;      // closed door fades in, seams glow, dust, light shake
+      const TRAPDOOR_OPEN_TIME = 0.2;      // panels swing open (0.4 -> 0.6)
+      const TRAPDOOR_EMERGE_AT = 0.55;     // Ork launched at this time
+      const TRAPDOOR_HOLD_TIME = 0.4;      // stays open (0.6 -> 1.0)
+      const TRAPDOOR_CLOSE_TIME = 0.2;     // panels close (1.0 -> 1.2)
+      const TRAPDOOR_FADE_TIME = 0.25;     // door fades out (1.2 -> 1.45), then removed
+      const TRAPDOOR_TOTAL_TIME =
+        TRAPDOOR_WARN_TIME +
+        TRAPDOOR_OPEN_TIME +
+        TRAPDOOR_HOLD_TIME +
+        TRAPDOOR_CLOSE_TIME +
+        TRAPDOOR_FADE_TIME;
+      const TRAPDOOR_HOP_VY = -720;
+      const TRAPDOOR_MIN_PLAYER_DIST = 140;
+
+      const MAX_PARTICLES = 600;
+      const MAX_GIBS = 250;
+
+      // Optional dev-only query params for automated testing (normal URL always starts Level 1)
+      const _devParams = new URLSearchParams(window.location.search);
+      const _devLevelRaw = parseInt(_devParams.get("devLevel"), 10);
+      const DEV_LEVEL_INDEX =
+        !Number.isNaN(_devLevelRaw) && _devLevelRaw >= 1 && _devLevelRaw <= LEVELS.length
+          ? _devLevelRaw - 1
+          : 0;
+      const DEV_TEST_MODE = _devParams.get("devTest") === "1";
+      const DEV_TEST_MODE_2 = _devParams.get("devTest") === "2";
+      const DEV_TEST_MODE_3 = _devParams.get("devTest") === "3";
+
+      const GAME_KEYS = new Set([
+        "KeyA", "KeyD", "ArrowLeft", "ArrowRight", "KeyM",
+        "Space", "ShiftLeft", "ShiftRight", "Enter", "NumpadEnter", "Backspace",
+        "Digit0", "Digit1", "Digit2", "Digit3", "Digit4",
+        "Digit5", "Digit6", "Digit7", "Digit8", "Digit9",
+        "Numpad0", "Numpad1", "Numpad2", "Numpad3", "Numpad4",
+        "Numpad5", "Numpad6", "Numpad7", "Numpad8", "Numpad9"
+      ]);
+
+      // ============================================================
+      // SOUND EFFECTS MANAGER (24 local WAV files in sfx/)
+      // ============================================================
+      const SFX_MANIFEST = {
+        chainsword:        { src: "sfx/chainsword.wav",        vol: 0.45, poolSize: 3 },
+        dash:              { src: "sfx/dash.wav",              vol: 0.45, poolSize: 2 },
+        inferno:           { src: "sfx/inferno.wav",           vol: 0.65, poolSize: 2 },
+        hit:               { src: "sfx/hit.wav",               vol: 0.42, poolSize: 4 },
+        ork_death:         { src: "sfx/ork_death.wav",         vol: 0.45, poolSize: 4 },
+        gib:               { src: "sfx/gib.wav",               vol: 0.55, poolSize: 4 },
+        parry:             { src: "sfx/parry.wav",             vol: 0.58, poolSize: 3 },
+        player_hit:        { src: "sfx/player_hit.wav",        vol: 0.62, poolSize: 2 },
+        shield_block:      { src: "sfx/shield_block.wav",      vol: 0.45, poolSize: 3 },
+        ork_gun:           { src: "sfx/ork_gun.wav",           vol: 0.42, poolSize: 4 },
+        tank_fire:         { src: "sfx/tank_fire.wav",         vol: 0.6,  poolSize: 3 },
+        tank_aoe:          { src: "sfx/tank_aoe.wav",          vol: 0.68, poolSize: 3 },
+        bolter:            { src: "sfx/bolter.wav",            vol: 0.5,  poolSize: 4 },
+        melta:             { src: "sfx/melta.wav",             vol: 0.66, poolSize: 2 },
+        evaporate:         { src: "sfx/evaporate.wav",         vol: 0.52, poolSize: 4 },
+        trapdoor:          { src: "sfx/trapdoor.wav",          vol: 0.42, poolSize: 3 },
+        pickup_medkit:     { src: "sfx/pickup_medkit.wav",     vol: 0.52, poolSize: 2 },
+        pickup_big_medkit: { src: "sfx/pickup_big_medkit.wav", vol: 0.58, poolSize: 2 },
+        pickup_powerup:    { src: "sfx/pickup_powerup.wav",    vol: 0.54, poolSize: 2 },
+        pickup_tank:       { src: "sfx/pickup_tank.wav",       vol: 0.62, poolSize: 2 },
+        math_correct:      { src: "sfx/math_correct.wav",      vol: 0.58, poolSize: 2 },
+        math_wrong:        { src: "sfx/math_wrong.wav",        vol: 0.48, poolSize: 2 },
+        victory:           { src: "sfx/victory.wav",           vol: 0.62, poolSize: 1 },
+        defeat:            { src: "sfx/defeat.wav",            vol: 0.62, poolSize: 1 }
+      };
+
+      const SFX = {
+        muted: false,
+        pools: {},
+        cursors: {},
+        init() {
+          for (const [name, cfg] of Object.entries(SFX_MANIFEST)) {
+            const a = new Audio(cfg.src);
+            a.preload = "auto";
+            a.volume = cfg.vol;
+            this.pools[name] = [a];
+            this.cursors[name] = 0;
+          }
+        },
+        play(name, volumeMult = 1) {
+          if (this.muted) return;
+          const cfg = SFX_MANIFEST[name];
+          const pool = this.pools[name];
+          if (!cfg || !pool || pool.length === 0) return;
+
+          // Pick an idle channel, lazily grow up to poolSize, or rotate
+          let chosen = null;
+          for (const a of pool) {
+            if (a.paused || a.ended) {
+              chosen = a;
+              break;
+            }
+          }
+          if (!chosen && pool.length < cfg.poolSize) {
+            chosen = new Audio(cfg.src);
+            chosen.preload = "auto";
+            pool.push(chosen);
+          }
+          if (!chosen) {
+            const idx = this.cursors[name] % pool.length;
+            this.cursors[name] = idx + 1;
+            chosen = pool[idx];
+          }
+          try {
+            chosen.currentTime = 0;
+            chosen.volume = Math.max(0, Math.min(1, cfg.vol * volumeMult));
+            const p = chosen.play();
+            if (p && typeof p.catch === "function") p.catch(() => {});
+          } catch (_) {
+            // Ignore autoplay or seek errors
+          }
+        },
+        toggleMute() {
+          this.muted = !this.muted;
+        }
+      };
+      SFX.init();
+
+      // ============================================================
+      // CANVAS SETUP
+      // ============================================================
+      const canvas = document.getElementById("game");
+      const ctx = canvas.getContext("2d");
+
+      // ============================================================
+      // INPUT (with edge detection for "just pressed")
+      // ============================================================
+      const input = {
+        held: new Set(),
+        justPressed: new Set(),
+        isHeld(...codes) {
+          for (const c of codes) if (this.held.has(c)) return true;
+          return false;
+        },
+        wasPressed(...codes) {
+          for (const c of codes) if (this.justPressed.has(c)) return true;
+          return false;
+        },
+        endFrame() {
+          this.justPressed.clear();
+        },
+        clear() {
+          this.held.clear();
+          this.justPressed.clear();
+        }
+      };
+
+      window.addEventListener("keydown", (e) => {
+        if (GAME_KEYS.has(e.code)) e.preventDefault();
+        if (!e.repeat && !input.held.has(e.code)) {
+          input.justPressed.add(e.code);
+        }
+        input.held.add(e.code);
+      });
+
+      window.addEventListener("keyup", (e) => {
+        if (GAME_KEYS.has(e.code)) e.preventDefault();
+        input.held.delete(e.code);
+      });
+
+      window.addEventListener("blur", () => input.clear());
+
+      // ============================================================
+      // SEEDED RANDOM & BACKGROUND SILHOUETTES
+      // ============================================================
+      function createRng(seed) {
+        let s = seed >>> 0;
+        return () => {
+          s = (s * 1664525 + 1013904223) >>> 0;
+          return s / 4294967296;
+        };
+      }
+
+      const bgFarSpires = [];
+      const bgMidRuins = [];
+      const bgGroundDetails = [];
+
+      function initBackground() {
+        const rng = createRng(40000);
+
+        // Far gothic spires (parallax 0.2x)
+        let x = -120;
+        while (x < WORLD_WIDTH * 0.4 + CANVAS_W + 200) {
+          const w = 45 + rng() * 95;
+          const h = 110 + rng() * 210;
+          const type = rng();
+          bgFarSpires.push({
+            x,
+            w,
+            h,
+            spire: type > 0.45,
+            broken: type > 0.72,
+            arch: type > 0.25 && type < 0.65,
+            windowCount: 1 + Math.floor(rng() * 3)
+          });
+          x += w * (0.55 + rng() * 0.55);
+        }
+
+        // Mid ruined walls / rubble / pillars (parallax 0.5x)
+        x = -100;
+        while (x < WORLD_WIDTH * 0.7 + CANVAS_W + 200) {
+          const w = 60 + rng() * 140;
+          const h = 45 + rng() * 115;
+          const notches = [];
+          const notchCount = 3 + Math.floor(rng() * 4);
+          for (let i = 0; i <= notchCount; i++) {
+            notches.push({
+              u: i / notchCount,
+              v: 0.45 + rng() * 0.55
+            });
+          }
+          bgMidRuins.push({
+            x,
+            w,
+            h,
+            notches,
+            pillar: rng() > 0.65,
+            archHole: rng() > 0.5
+          });
+          x += w + 25 + rng() * 95;
+        }
+
+        // Ground cracks / stones / skulls hint (parallax 1.0x)
+        for (let gx = 0; gx < WORLD_WIDTH; gx += 64) {
+          bgGroundDetails.push({
+            x: gx,
+            crackOffset: 10 + rng() * 44,
+            crackLen: 8 + rng() * 22,
+            pebbleX: rng() * 58,
+            pebbleY: 14 + rng() * 48,
+            pebbleW: 4 + rng() * 10
+          });
+        }
+      }
+      initBackground();
+
+      // ============================================================
+      // GAME STATE & WORLD OBJECTS
+      // ============================================================
+      const STATE = {
+        TITLE: "TITLE",
+        PLAYING: "PLAYING",
+        INTERMISSION: "INTERMISSION",
+        VICTORY: "VICTORY",
+        DEFEAT: "DEFEAT"
+      };
+
+      let gameState = STATE.TITLE;
+      let currentLevel = 0;
+      let levelBannerTimer = 0;
+      let titleBlinkTimer = 0;
+
+      // Math intermission state
+      let mathProblem = null;
+      let mathInput = "";
+      let mathSolved = false;
+      let mathWrongTimer = 0;
+
+      const camera = {
+        x: 0,
+        shakeTime: 0,
+        shakeMag: 0,
+        addShake(duration, magnitude) {
+          this.shakeTime = Math.max(this.shakeTime, duration);
+          this.shakeMag = Math.max(this.shakeMag, magnitude);
+        },
+        update(targetX, dt) {
+          const desired = targetX - CANVAS_W * 0.5;
+          const clamped = Math.max(0, Math.min(WORLD_WIDTH - CANVAS_W, desired));
+          this.x += (clamped - this.x) * Math.min(1, dt * 8);
+          if (Math.abs(clamped - this.x) < 0.5) this.x = clamped;
+          if (this.shakeTime > 0) {
+            this.shakeTime = Math.max(0, this.shakeTime - dt);
+            if (this.shakeTime === 0) this.shakeMag = 0;
+          }
+        },
+        getShakeOffset() {
+          if (this.shakeTime <= 0) return { x: 0, y: 0 };
+          const strength = this.shakeMag * Math.min(1, this.shakeTime * 5);
+          return {
+            x: (Math.random() * 2 - 1) * strength,
+            y: (Math.random() * 2 - 1) * strength
+          };
+        }
+      };
+
+      let player = null;
+      let orks = [];
+      let trapdoors = [];
+      let bullets = [];
+      let playerProjectiles = [];
+      let meltaBlasts = [];
+      let items = [];
+      let itemSpawnTimer = ITEM_SPAWN_FIRST;
+      let gibs = [];
+      let particles = [];
+      let shockwaves = [];
+      let floatingTexts = [];
+      let spawner = null;
+      let nextOrkId = 1;
+
+      // ============================================================
+      // ENTITIES
+      // ============================================================
+      function createPlayer() {
+        return {
+          x: WORLD_WIDTH * 0.5 - PLAYER_W * 0.5,
+          y: GROUND_Y - PLAYER_H,
+          w: PLAYER_W,
+          h: PLAYER_H,
+          vx: 0,
+          vy: 0,
+          facing: 1, // 1 = right, -1 = left
+          hp: PLAYER_MAX_HP,
+          maxHp: PLAYER_MAX_HP,
+          walkDist: 0,
+          invulnTimer: 0,
+          shieldTimer: 0,
+          hitFlash: 0,
+
+          // Melee state
+          meleeTimer: 0,
+          meleeCooldown: 0,
+          meleeHitIds: new Set(),
+
+          // Dash state
+          dashTimer: 0,
+          dashCooldown: 0,
+          dashDir: 1,
+          dashHitIds: new Set(),
+          dashTrailAccum: 0,
+
+          // Inferno state
+          infernoCooldown: 0,
+          infernoFlash: 0,
+
+          // Tank & special weapon pickup state
+          tankTimer: 0,
+          tankRecoil: 0,
+          tankExhaustTimer: 0,
+          weapon: "sword",
+          weaponAmmo: 0,
+          muzzleFlashTimer: 0
+        };
+      }
+
+      const ORK_GREEN_PALETTES = [
+        { skin: "#4f8c2b", dark: "#325c19", highlight: "#72b844" },
+        { skin: "#437d29", dark: "#2b5218", highlight: "#63a33e" },
+        { skin: "#5c942c", dark: "#3a6119", highlight: "#82bd48" },
+        { skin: "#3e7330", dark: "#264a1c", highlight: "#5c9649" }
+      ];
+
+      const BIG_ORK_GREEN_PALETTES = [
+        { skin: "#2f5e1e", dark: "#1c3b11", highlight: "#447d2d" },
+        { skin: "#285421", dark: "#173312", highlight: "#3b7031" },
+        { skin: "#35611b", dark: "#1f3d0e", highlight: "#4a8029" }
+      ];
+
+      const GRETCHIN_GREEN_PALETTES = [
+        { skin: "#5ea630", dark: "#37691a", highlight: "#85cf4e" },
+        { skin: "#68b033", dark: "#3f701d", highlight: "#90d957" }
+      ];
+
+      function createOrk(x, y, droppingFromTop, kind = "normal") {
+        // Support boolean true as "big" for backward compatibility
+        if (kind === true) kind = "big";
+        else if (!kind) kind = "normal";
+
+        const isBig = kind === "big";
+        const isTank = kind === "tank";
+        const isGretchin = kind === "gretchin";
+        const scale = isTank
+          ? 1.0 + Math.random() * 0.05
+          : isBig
+            ? 1.0 + Math.random() * 0.08
+            : isGretchin
+              ? 0.92 + Math.random() * 0.18
+              : 0.9 + Math.random() * 0.3;
+        const baseW = isTank ? TANK_W : isBig ? BIG_ORK_W : isGretchin ? GRETCHIN_W : ORK_BASE_W;
+        const baseH = isTank ? TANK_H : isBig ? BIG_ORK_H : isGretchin ? GRETCHIN_H : ORK_BASE_H;
+        const w = Math.round(baseW * scale);
+        const h = Math.round(baseH * scale);
+        const palettes = isBig || isTank
+          ? BIG_ORK_GREEN_PALETTES
+          : isGretchin
+            ? GRETCHIN_GREEN_PALETTES
+            : ORK_GREEN_PALETTES;
+        const palette = palettes[Math.floor(Math.random() * palettes.length)];
+        const speed = isTank
+          ? TANK_SPEED_MIN + Math.random() * (TANK_SPEED_MAX - TANK_SPEED_MIN)
+          : isBig
+            ? BIG_ORK_SPEED_MIN + Math.random() * (BIG_ORK_SPEED_MAX - BIG_ORK_SPEED_MIN)
+            : isGretchin
+              ? GRETCHIN_SPEED_MIN + Math.random() * (GRETCHIN_SPEED_MAX - GRETCHIN_SPEED_MIN)
+              : 90 + Math.random() * 50;
+        const maxHp = isTank ? TANK_HP : isBig ? BIG_ORK_HP : isGretchin ? GRETCHIN_HP : ORK_MAX_HP;
+
+        return {
+          id: nextOrkId++,
+          kind,
+          big: isBig,
+          tank: isTank,
+          gretchin: isGretchin,
+          x,
+          y: droppingFromTop ? y : GROUND_Y - h,
+          w,
+          h,
+          scale,
+          vx: 0,
+          vy: droppingFromTop ? 60 : 0,
+          onGround: !droppingFromTop,
+          emerging: false,
+          facing: x < player.x ? 1 : -1,
+          speed,
+          hp: maxHp,
+          maxHp,
+          palette,
+          walkDist: Math.random() * 40,
+          hitFlash: 0,
+          stunTimer: 0,
+          windupTimer: 0,
+          attackCooldown: Math.random() * 0.4,
+          attackSwingTimer: 0,
+          // Ranged attack & exhaust state (Big Ork & Tank)
+          gunCooldown: isTank
+            ? 1.2 + Math.random() * 1.3
+            : isBig
+              ? 1.5 + Math.random() * 1.5
+              : 0,
+          aimTimer: 0,
+          recoilTimer: 0,
+          exhaustTimer: isTank ? Math.random() * 0.3 : isBig ? Math.random() * 0.4 : 0,
+          dying: false,
+          gibbed: false,
+          evaporating: false,
+          deathTimer: 0,
+          fallDir: 1,
+          countedDead: false
+        };
+      }
+
+      function spawnParticle(p) {
+        if (particles.length >= MAX_PARTICLES) {
+          particles.shift();
+        }
+        particles.push({
+          x: p.x,
+          y: p.y,
+          vx: p.vx || 0,
+          vy: p.vy || 0,
+          life: p.life || 0.5,
+          maxLife: p.life || 0.5,
+          size: p.size || 4,
+          endSize: p.endSize !== undefined ? p.endSize : 0,
+          color: p.color || "#fff",
+          gravity: p.gravity !== undefined ? p.gravity : 0,
+          drag: p.drag !== undefined ? p.drag : 1,
+          alpha: p.alpha !== undefined ? p.alpha : 1,
+          shape: p.shape || "circle"
+        });
+      }
+
+      function spawnFloatingText(x, y, text, color) {
+        floatingTexts.push({
+          x,
+          y,
+          vy: -55,
+          text,
+          color,
+          life: 0.75,
+          maxLife: 0.75
+        });
+      }
+
+      function spawnHitSparks(x, y, dirX, count, neutral = false) {
+        const colors = neutral
+          ? ["#ffffff", "#d9d9d9", "#a8a8a8"]
+          : ["#ffffff", "#fff2a6", "#ffcf40", "#ff9933"];
+        for (let i = 0; i < count; i++) {
+          const speed = 110 + Math.random() * 220;
+          const spread = (Math.random() - 0.5) * 1.9;
+          const baseAngle = dirX >= 0 ? spread : Math.PI + spread;
+          spawnParticle({
+            x,
+            y,
+            vx: Math.cos(baseAngle) * speed,
+            vy: Math.sin(baseAngle) * speed - 30,
+            life: 0.12 + Math.random() * 0.13,
+            size: 2 + Math.random() * 1.5,
+            endSize: 0.4,
+            color: colors[Math.floor(Math.random() * colors.length)],
+            gravity: 160,
+            drag: 0.92,
+            alpha: 0.95
+          });
+        }
+      }
+
+      function pushGib(g) {
+        if (gibs.length >= MAX_GIBS) {
+          gibs.shift();
+        }
+        gibs.push(g);
+      }
+
+      function spawnGibs(o, dir) {
+        const cx = o.x + o.w * 0.5;
+        const cy = o.y + o.h * 0.5;
+        const s = o.scale;
+        const skin = o.palette.skin;
+        const armor = o.big ? "#4f5459" : "#3a2b20";
+        const iron = "#6c7278";
+
+        const launch = (w, h, color, detail, offsetY = 0) => {
+          pushGib({
+            x: cx + (Math.random() - 0.5) * o.w * 0.5,
+            y: cy + offsetY + (Math.random() - 0.5) * 16,
+            vx: dir * (150 + Math.random() * 300) + (Math.random() - 0.5) * 500,
+            vy: -(350 + Math.random() * 400),
+            rot: Math.random() * Math.PI * 2,
+            vrot: (Math.random() * 2 - 1) * 15,
+            w,
+            h,
+            color,
+            detail,
+            life: 2.5 + Math.random(),
+            maxLife: 3.5,
+            bounces: 0
+          });
+        };
+
+        // Core limbs & body chunks (no blood)
+        if (o.tank) {
+          // Mechanical tank wreckage
+          launch(28 * s, 16 * s, "#3c4730", "plate", -8);
+          launch(24 * s, 14 * s, "#52585e", "plate", 4);
+          launch(20 * s, 14 * s, "#3c4730", "plate", -14);
+          launch(18 * s, 12 * s, "#52585e", "plate", 10);
+          launch(16 * s, 16 * s, "#26282a", "wheel", 18);
+          launch(16 * s, 16 * s, "#26282a", "wheel", 18);
+          launch(16 * s, 16 * s, "#26282a", "wheel", 18);
+          launch(16 * s, 16 * s, "#26282a", "wheel", 18);
+          launch(30 * s, 20 * s, "#48523c", "torso", -18);
+          launch(38 * s, 11 * s, "#33373b", "cannon", -18);
+          launch(20 * s, 18 * s, skin, "bigHead", -26);
+        } else if (o.gretchin) {
+          const gs = s * 0.72;
+          launch(18 * gs, 16 * gs, skin, "head", -o.h * 0.28);
+          launch(20 * gs, 16 * gs, "#5c422c", "torso", 0);
+          launch(14 * gs, 8 * gs, skin, "limb", -4);
+          launch(14 * gs, 8 * gs, skin, "limb", -3);
+          launch(9 * gs, 15 * gs, "#453324", "limb", 10);
+          launch(9 * gs, 15 * gs, "#453324", "limb", 10);
+          launch(14 * s, 5 * s, "#7a7570", "cleaver", -3); // small shiv
+        } else {
+          launch(20 * s, 18 * s, skin, o.big ? "bigHead" : "head", -o.h * 0.28);
+          launch(26 * s, 20 * s, armor, "torso", 0);
+          launch(16 * s, 9 * s, skin, "limb", -6);
+          launch(16 * s, 9 * s, skin, "limb", -4);
+          launch(11 * s, 18 * s, o.big ? "#3f4347" : "#2e241d", "limb", 14);
+          launch(11 * s, 18 * s, o.big ? "#3f4347" : "#2e241d", "limb", 14);
+
+          if (o.big) {
+            // Mechanical plates, claw, and shoota gun
+            launch(18 * s, 14 * s, iron, "plate", -10);
+            launch(14 * s, 12 * s, iron, "plate", 6);
+            launch(16 * s, 10 * s, "#595e63", "plate", -18);
+            launch(28 * s, 16 * s, "#757b82", "claw", -6);
+            launch(30 * s, 13 * s, "#34373b", "gun", 0);
+          } else {
+            launch(22 * s, 9 * s, "#7a7570", "cleaver", -4);
+          }
+        }
+
+        // Dust/smoke puffs (brown/grey only)
+        const puffColors = ["#6e5c4b", "#594a3c", "#7a6f66", "#4f4a45"];
+        for (let i = 0; i < (o.tank ? 16 : o.big ? 12 : 7); i++) {
+          spawnParticle({
+            x: cx + (Math.random() - 0.5) * o.w * 0.7,
+            y: cy + (Math.random() - 0.5) * o.h * 0.5,
+            vx: dir * (40 + Math.random() * 140) + (Math.random() - 0.5) * 160,
+            vy: -40 - Math.random() * 120,
+            life: 0.4 + Math.random() * 0.4,
+            size: 7 + Math.random() * 7,
+            endSize: 22 + Math.random() * 12,
+            color: puffColors[Math.floor(Math.random() * puffColors.length)],
+            gravity: -25,
+            drag: 0.92,
+            alpha: 0.6
+          });
+        }
+      }
+
+      function spawnInfernoEffects(cx, cy) {
+        // Shockwave ring
+        shockwaves.push({
+          x: cx,
+          y: cy,
+          radius: 16,
+          maxRadius: INFERNO_RADIUS * 1.15,
+          life: 0.42,
+          maxLife: 0.42
+        });
+
+        // ~80 fire particles (orange/yellow, rising, shrinking)
+        const fireColors = ["#fff3a1", "#ffd038", "#ff8811", "#e83b14", "#b81d0b"];
+        for (let i = 0; i < 80; i++) {
+          const angle = Math.random() * Math.PI * 2;
+          const dist = Math.random() * INFERNO_RADIUS * 0.85;
+          const speed = 80 + Math.random() * 280;
+          const px = cx + Math.cos(angle) * (dist * 0.45);
+          const py = Math.min(GROUND_Y - 2, cy + Math.sin(angle) * (dist * 0.35) + 10);
+          spawnParticle({
+            x: px,
+            y: py,
+            vx: Math.cos(angle) * speed * 0.9,
+            vy: -120 - Math.random() * 260 + Math.sin(angle) * 60,
+            life: 0.35 + Math.random() * 0.45,
+            size: 10 + Math.random() * 14,
+            endSize: 1,
+            color: fireColors[Math.floor(Math.random() * fireColors.length)],
+            gravity: -160,
+            drag: 0.93,
+            alpha: 0.95
+          });
+        }
+
+        // ~40 dust particles (brown/grey, expanding, slow, fading)
+        const dustColors = ["#6e5c4b", "#594a3c", "#7a6f66", "#4a4038", "#857463"];
+        for (let i = 0; i < 40; i++) {
+          const side = Math.random() < 0.5 ? -1 : 1;
+          const spread = (Math.random() * 0.65 + 0.35) * side;
+          spawnParticle({
+            x: cx + spread * (15 + Math.random() * 70),
+            y: GROUND_Y - 4 - Math.random() * 22,
+            vx: spread * (110 + Math.random() * 190),
+            vy: -25 - Math.random() * 75,
+            life: 0.65 + Math.random() * 0.55,
+            size: 10 + Math.random() * 12,
+            endSize: 34 + Math.random() * 20,
+            color: dustColors[Math.floor(Math.random() * dustColors.length)],
+            gravity: -20,
+            drag: 0.92,
+            alpha: 0.65
+          });
+        }
+      }
+
+      // ============================================================
+      // LEVEL / SPAWNER
+      // ============================================================
+      function pickRandomItemKind() {
+        const weights = [
+          { kind: "medkit", w: player.hp <= 6 ? 44 : 34 },
+          { kind: "shield", w: 22 },
+          { kind: "bolter", w: 14 },
+          { kind: "bigMedkit", w: player.hp <= 5 ? 18 : 12 },
+          { kind: "tank", w: 10 },
+          { kind: "melta", w: 8 }
+        ];
+        let total = 0;
+        for (const entry of weights) total += entry.w;
+        let r = Math.random() * total;
+        for (const entry of weights) {
+          r -= entry.w;
+          if (r <= 0) return entry.kind;
+        }
+        return "medkit";
+      }
+
+      function spawnItem(kind, x, y, pop = false) {
+        if (items.length >= MAX_GROUND_ITEMS && !DEV_TEST_MODE_2) return;
+        const size = kind === "bigMedkit" ? BIG_MEDKIT_SIZE : ITEM_SIZE;
+        items.push({
+          kind,
+          x: Math.max(24, Math.min(WORLD_WIDTH - size - 24, x)),
+          y,
+          w: size,
+          h: size,
+          vy: pop ? -260 : 0,
+          gravity: pop ? 1100 : 520,
+          onGround: false,
+          bobTimer: Math.random() * Math.PI * 2,
+          life: ITEM_LIFETIME
+        });
+      }
+
+      function startLevel(index) {
+        currentLevel = Math.max(0, Math.min(LEVELS.length - 1, index));
+        const lvl = LEVELS[currentLevel];
+
+        player = createPlayer();
+        orks = [];
+        trapdoors = [];
+        bullets = [];
+        playerProjectiles = [];
+        meltaBlasts = [];
+        items = [];
+        itemSpawnTimer = ITEM_SPAWN_FIRST;
+        gibs = [];
+        particles = [];
+        shockwaves = [];
+        floatingTexts = [];
+        nextOrkId = 1;
+        levelBannerTimer = 1.5;
+
+        camera.x = Math.max(0, Math.min(WORLD_WIDTH - CANVAS_W, player.x + player.w * 0.5 - CANVAS_W * 0.5));
+        camera.shakeTime = 0;
+        camera.shakeMag = 0;
+
+        spawner = {
+          total: lvl.total,
+          spawned: 0,
+          killed: 0,
+          timer: SPAWN_INTERVAL_START * 0.75
+        };
+
+        // Start with 3 normal Orks
+        for (let i = 0; i < INITIAL_ORK_COUNT; i++) {
+          spawnOrkFromEdge(i === 0 ? "left" : i === 1 ? "right" : "random", false);
+        }
+
+        // Dev test mode 1: medkit, shield, and tank
+        if (DEV_TEST_MODE) {
+          player.hp = 5;
+          spawnItem("medkit", player.x - 95, GROUND_Y - ITEM_SIZE, false);
+          spawnItem("shield", player.x + 115, GROUND_Y - ITEM_SIZE, false);
+          const tank = createOrk(player.x + 340, 0, false, "tank");
+          tank.gunCooldown = 1.0;
+          orks.push(tank);
+          spawner.spawned++;
+        }
+
+        // Dev test mode 2: all new items + normal Ork, Big Ork, and enemy Tank
+        if (DEV_TEST_MODE_2) {
+          player.hp = 1;
+          spawnItem("bigMedkit", player.x - 160, GROUND_Y - BIG_MEDKIT_SIZE, false);
+          spawnItem("shield", player.x - 85, GROUND_Y - ITEM_SIZE, false);
+          spawnItem("bolter", player.x + 85, GROUND_Y - ITEM_SIZE, false);
+          spawnItem("melta", player.x + 170, GROUND_Y - ITEM_SIZE, false);
+          spawnItem("tank", player.x + 260, GROUND_Y - ITEM_SIZE, false);
+          orks.push(createOrk(player.x + 330, 0, false, "normal"));
+          orks.push(createOrk(player.x + 410, 0, false, "big"));
+          const tank = createOrk(player.x + 510, 0, false, "tank");
+          tank.gunCooldown = 3.0;
+          orks.push(tank);
+          spawner.spawned += 3;
+        }
+
+        // Dev test mode 3: Gretchin, Shield, Bolter, Tank pickup, and 2 trapdoors
+        if (DEV_TEST_MODE_3) {
+          spawnItem("shield", player.x - 110, GROUND_Y - ITEM_SIZE, false);
+          spawnItem("bolter", player.x + 95, GROUND_Y - ITEM_SIZE, false);
+          spawnItem("tank", player.x + 185, GROUND_Y - ITEM_SIZE, false);
+          orks.push(createOrk(player.x + 290, 0, false, "gretchin"));
+          orks.push(createOrk(player.x - 240, 0, false, "gretchin"));
+          trapdoors.push({
+            x: player.x - 180,
+            w: GRETCHIN_W + 34,
+            t: 0,
+            kind: "gretchin",
+            spawned: false,
+            dustTimer: 0
+          });
+          trapdoors.push({
+            x: player.x + 240,
+            w: ORK_BASE_W + 24,
+            t: 0,
+            kind: "normal",
+            spawned: false,
+            dustTimer: 0
+          });
+          spawner.spawned += 4;
+        }
+      }
+
+      function getCurrentSpawnInterval() {
+        const progress = spawner.spawned / spawner.total;
+        return SPAWN_INTERVAL_START + (SPAWN_INTERVAL_MIN - SPAWN_INTERVAL_START) * progress;
+      }
+
+      function getAliveOrkCount() {
+        let count = 0;
+        for (const o of orks) {
+          if (!o.dying) count++;
+        }
+        for (const td of trapdoors) {
+          if (!td.spawned) count++;
+        }
+        return count;
+      }
+
+      function spawnOrkFromEdge(forcedEdge, allowSpecial = true) {
+        if (spawner.spawned >= spawner.total) return;
+
+        const lvl = LEVELS[currentLevel];
+        let kind = "normal";
+        if (allowSpecial) {
+          const roll = Math.random();
+          if (lvl.tankChance > 0 && roll < lvl.tankChance) kind = "tank";
+          else if (lvl.bigOrkChance > 0 && roll < lvl.tankChance + lvl.bigOrkChance) kind = "big";
+          else if (
+            lvl.gretchinChance > 0 &&
+            roll < lvl.tankChance + lvl.bigOrkChance + lvl.gretchinChance
+          ) {
+            kind = "gretchin";
+          }
+        }
+        const isBig = kind === "big";
+        const isTank = kind === "tank";
+        const isGretchin = kind === "gretchin";
+
+        let edge = forcedEdge;
+        if (!edge || edge === "random") {
+          const r = Math.random();
+          if (r < SPAWN_WEIGHT_LEFT) edge = "left";
+          else if (r < SPAWN_WEIGHT_LEFT + SPAWN_WEIGHT_RIGHT) edge = "right";
+          else if (r < SPAWN_WEIGHT_LEFT + SPAWN_WEIGHT_RIGHT + SPAWN_WEIGHT_TOP) edge = "top";
+          else edge = "ground";
+        }
+
+        // Tanks always drive in from left/right; Big Orks never drop from top
+        if (isTank && edge !== "left" && edge !== "right") {
+          edge = Math.random() < 0.5 ? "left" : "right";
+        } else if (isBig && edge === "top") {
+          edge = Math.random() < 0.5 ? "left" : "right";
+        }
+
+        if (edge === "ground") {
+          const doorW = (isBig ? BIG_ORK_W : isGretchin ? GRETCHIN_W + 10 : ORK_BASE_W) + 24;
+          const minX = Math.max(20, camera.x + 60);
+          const maxX = Math.min(WORLD_WIDTH - doorW - 20, camera.x + CANVAS_W - 60 - doorW);
+          const pCenterX = player.x + player.w * 0.5;
+
+          let doorX = minX;
+          for (let attempt = 0; attempt < 8; attempt++) {
+            doorX = minX + Math.random() * Math.max(0, maxX - minX);
+            if (Math.abs(doorX + doorW * 0.5 - pCenterX) >= TRAPDOOR_MIN_PLAYER_DIST) {
+              break;
+            }
+          }
+
+          trapdoors.push({
+            x: doorX,
+            w: doorW,
+            t: 0,
+            kind,
+            spawned: false,
+            dustTimer: 0
+          });
+          camera.addShake(0.15, 2);
+          spawner.spawned++;
+          return;
+        }
+
+        const estW = isTank ? TANK_W : isBig ? BIG_ORK_W : isGretchin ? GRETCHIN_W : ORK_BASE_W;
+        const margin = isTank ? 120 : isBig ? 75 : isGretchin ? 32 : 45;
+        let x;
+        let y = -ORK_BASE_H - 10;
+        let drop = false;
+
+        if (edge === "left") {
+          x = camera.x - margin;
+          if (x < -10) x = 4; // clamped near left world bound
+          x = Math.max(0, Math.min(WORLD_WIDTH - estW, x));
+        } else if (edge === "right") {
+          x = camera.x + CANVAS_W + 10;
+          if (x > WORLD_WIDTH - estW) x = WORLD_WIDTH - estW - 4;
+          x = Math.max(0, Math.min(WORLD_WIDTH - estW, x));
+        } else {
+          // Drop from top of screen within visible view
+          const minX = Math.max(20, camera.x + 40);
+          const maxX = Math.min(WORLD_WIDTH - estW - 20, camera.x + CANVAS_W - 90);
+          x = minX + Math.random() * Math.max(10, maxX - minX);
+          y = -ORK_BASE_H - 25 - Math.random() * 40;
+          drop = true;
+        }
+
+        orks.push(createOrk(x, y, drop, kind));
+        spawner.spawned++;
+      }
+
+      function updateSpawner(dt) {
+        if (spawner.spawned >= spawner.total) return;
+        spawner.timer -= dt;
+        if (spawner.timer <= 0) {
+          if (getAliveOrkCount() < LEVELS[currentLevel].maxAlive) {
+            spawnOrkFromEdge("random", true);
+            spawner.timer = getCurrentSpawnInterval();
+          } else {
+            spawner.timer = 0.25;
+          }
+        }
+      }
+
+      // ============================================================
+      // COLLISION & COMBAT HELPERS
+      // ============================================================
+      function rectsOverlap(ax, ay, aw, ah, bx, by, bw, bh) {
+        return ax < bx + bw && ax + aw > bx && ay < by + bh && ay + ah > by;
+      }
+
+      function damageOrk(o, amount, knockVx, knockVy, source = "melee") {
+        if (o.dying) return;
+        o.hp -= amount;
+        o.hitFlash = 0.14;
+        o.stunTimer = o.tank ? ORK_STUN_TIME * 0.25 : o.big ? ORK_STUN_TIME * 0.5 : ORK_STUN_TIME;
+        o.windupTimer = 0;
+        if (o.big) o.aimTimer = 0;
+
+        const kbMult = o.tank ? TANK_KNOCKBACK_MULT : o.big ? BIG_ORK_KNOCKBACK_MULT : 1;
+        o.vx = knockVx * kbMult;
+        if (o.tank) {
+          o.vy = 0;
+        } else if (knockVy < 0) {
+          o.vy = knockVy * (o.big ? 0.4 : 1);
+          o.onGround = false;
+        }
+
+        const cx = o.x + o.w * 0.5;
+        const cy = o.y + o.h * 0.45;
+        const dir = knockVx >= 0 ? 1 : -1;
+
+        if (o.hp <= 0) {
+          o.dying = true;
+          o.fallDir = dir;
+          if (!o.countedDead) {
+            o.countedDead = true;
+            spawner.killed++;
+          }
+          // Chance to drop a pickup item
+          if (items.length < MAX_GROUND_ITEMS) {
+            const dropChance = o.tank ? 0.45 : o.big ? 0.3 : 0.08;
+            if (Math.random() < dropChance) {
+              const dropKind = pickRandomItemKind();
+              const dropSize = dropKind === "bigMedkit" ? BIG_MEDKIT_SIZE : ITEM_SIZE;
+              spawnItem(dropKind, cx - dropSize * 0.5, GROUND_Y - dropSize - 4, true);
+            }
+          }
+          if (
+            source === "inferno" ||
+            source === "tankShell" ||
+            (source === "bolter" && (o.kind === "normal" || o.kind === "gretchin"))
+          ) {
+            // Explode limbs & mechanical parts everywhere
+            o.gibbed = true;
+            o.deathTimer = ORK_DEATH_TIME;
+            spawnGibs(o, dir);
+            SFX.play("gib");
+            camera.addShake(0.14, 5.5);
+          } else if (source === "melta") {
+            // Evaporation death animation
+            o.evaporating = true;
+            o.deathTimer = 0;
+            o.vx *= 0.15;
+            o.vy = 0;
+            SFX.play("evaporate");
+            const vaporColors = ["#ffffff", "#ffdd66", "#ff7711", "#8c8278"];
+            for (let v = 0; v < 18; v++) {
+              spawnParticle({
+                x: o.x + Math.random() * o.w,
+                y: o.y + Math.random() * o.h,
+                vx: (Math.random() - 0.5) * 90 + dir * 25,
+                vy: -80 - Math.random() * 190,
+                life: 0.35 + Math.random() * 0.35,
+                size: 5 + Math.random() * 6,
+                endSize: 0.8,
+                color: vaporColors[v % vaporColors.length],
+                gravity: -140,
+                drag: 0.94,
+                alpha: 0.9
+              });
+            }
+            camera.addShake(0.12, 4.5);
+          } else {
+            o.deathTimer = 0;
+            spawnHitSparks(cx, cy, dir, 10, false);
+            SFX.play("ork_death", 0.8);
+            camera.addShake(0.12, 4.5);
+          }
+        } else {
+          spawnHitSparks(cx, cy, dir, 6, false);
+          SFX.play("hit", 0.75);
+          camera.addShake(0.07, 2.8);
+        }
+      }
+
+      function damagePlayer(amount, sourceX) {
+        if (player.shieldTimer > 0) {
+          SFX.play("shield_block");
+          const pCenterX = player.x + player.w * 0.5;
+          const rimX = pCenterX + (sourceX >= pCenterX ? 24 : -24);
+          const rimY = player.y + player.h * 0.45;
+          const deflectDir = sourceX >= pCenterX ? 1 : -1;
+          const colors = ["#7ef4ff", "#ffffff"];
+          for (let i = 0; i < 6; i++) {
+            const speed = 100 + Math.random() * 160;
+            const spread = (Math.random() - 0.5) * 1.8;
+            const angle = deflectDir >= 0 ? spread : Math.PI + spread;
+            spawnParticle({
+              x: rimX,
+              y: rimY,
+              vx: Math.cos(angle) * speed,
+              vy: Math.sin(angle) * speed - 20,
+              life: 0.16 + Math.random() * 0.12,
+              size: 2.5 + Math.random() * 2,
+              endSize: 0.4,
+              color: colors[i % 2],
+              gravity: 80,
+              drag: 0.92,
+              alpha: 0.95
+            });
+          }
+          return;
+        }
+        if (player.invulnTimer > 0 || player.dashTimer > 0) return;
+        player.hp = Math.max(0, player.hp - amount);
+        player.invulnTimer = PLAYER_HIT_INVULN;
+        player.hitFlash = 0.16;
+
+        const pCenterX = player.x + player.w * 0.5;
+        const dir = pCenterX >= sourceX ? 1 : -1;
+        player.vx = dir * (player.tankTimer > 0 ? 60 : 180);
+        spawnHitSparks(pCenterX, player.y + player.h * 0.4, dir, 8, true);
+        SFX.play("player_hit");
+        camera.addShake(0.18, 6);
+
+        if (player.hp <= 0) {
+          SFX.play("defeat");
+          gameState = STATE.DEFEAT;
+        }
+      }
+
+      // ============================================================
+      // UPDATE FUNCTIONS
+      // ============================================================
+      function enterPlayerTank() {
+        const pcx = player.x + player.w * 0.5;
+        player.tankTimer = PLAYER_TANK_DURATION;
+        player.tankRecoil = 0;
+        player.tankExhaustTimer = 0.1;
+        player.w = PLAYER_TANK_W;
+        player.h = PLAYER_TANK_H;
+        player.x = Math.max(0, Math.min(WORLD_WIDTH - player.w, pcx - player.w * 0.5));
+        player.y = GROUND_Y - player.h;
+        player.meleeTimer = 0;
+        player.dashTimer = 0;
+      }
+
+      function exitPlayerTank() {
+        const pcx = player.x + player.w * 0.5;
+        player.w = PLAYER_W;
+        player.h = PLAYER_H;
+        player.x = Math.max(0, Math.min(WORLD_WIDTH - player.w, pcx - player.w * 0.5));
+        player.y = GROUND_Y - player.h;
+        player.invulnTimer = Math.max(player.invulnTimer, 0.8);
+        for (let i = 0; i < 10; i++) {
+          spawnParticle({
+            x: pcx + (Math.random() - 0.5) * 60,
+            y: GROUND_Y - 10 - Math.random() * 40,
+            vx: (Math.random() - 0.5) * 140,
+            vy: -40 - Math.random() * 90,
+            life: 0.45 + Math.random() * 0.25,
+            size: 8 + Math.random() * 6,
+            endSize: 22,
+            color: i % 3 === 0 ? "#e3b642" : "#6e6862",
+            gravity: -25,
+            drag: 0.94,
+            alpha: 0.65
+          });
+        }
+      }
+
+      function updatePlayer(dt) {
+        // Cooldowns & timers
+        if (player.invulnTimer > 0) player.invulnTimer = Math.max(0, player.invulnTimer - dt);
+        if (player.shieldTimer > 0) player.shieldTimer = Math.max(0, player.shieldTimer - dt);
+        if (player.hitFlash > 0) player.hitFlash = Math.max(0, player.hitFlash - dt);
+        if (player.meleeCooldown > 0) player.meleeCooldown = Math.max(0, player.meleeCooldown - dt);
+        if (player.dashCooldown > 0) player.dashCooldown = Math.max(0, player.dashCooldown - dt);
+        if (player.infernoCooldown > 0) player.infernoCooldown = Math.max(0, player.infernoCooldown - dt);
+        if (player.infernoFlash > 0) player.infernoFlash = Math.max(0, player.infernoFlash - dt);
+        if (player.muzzleFlashTimer > 0) player.muzzleFlashTimer = Math.max(0, player.muzzleFlashTimer - dt);
+        if (player.tankRecoil > 0) player.tankRecoil = Math.max(0, player.tankRecoil - dt);
+
+        if (player.tankTimer > 0) {
+          player.tankTimer = Math.max(0, player.tankTimer - dt);
+          if (player.tankTimer === 0) {
+            exitPlayerTank();
+          } else {
+            // Exhaust smoke while driving player tank
+            player.tankExhaustTimer -= dt;
+            if (player.tankExhaustTimer <= 0) {
+              player.tankExhaustTimer = 0.22 + Math.random() * 0.16;
+              const pcx = player.x + player.w * 0.5;
+              spawnParticle({
+                x: pcx - player.facing * 36,
+                y: player.y + 4,
+                vx: -player.facing * (15 + Math.random() * 20),
+                vy: -45 - Math.random() * 25,
+                life: 0.5 + Math.random() * 0.25,
+                size: 5,
+                endSize: 15,
+                color: "#595550",
+                gravity: -20,
+                drag: 0.96,
+                alpha: 0.55
+              });
+            }
+          }
+        }
+
+        if (player.dashTimer > 0) {
+          // Active Dash: no other input, invulnerable, damages overlapped Orks once
+          player.dashTimer = Math.max(0, player.dashTimer - dt);
+          player.vx = player.dashDir * DASH_SPEED;
+          player.x += player.vx * dt;
+          player.x = Math.max(0, Math.min(WORLD_WIDTH - player.w, player.x));
+
+          // Red afterimage trail particles
+          player.dashTrailAccum += dt;
+          while (player.dashTrailAccum >= 0.02) {
+            player.dashTrailAccum -= 0.02;
+            spawnParticle({
+              x: player.x + player.w * 0.5,
+              y: player.y + player.h * 0.5,
+              vx: -player.dashDir * (40 + Math.random() * 60),
+              vy: (Math.random() - 0.5) * 40,
+              life: 0.22,
+              size: 14,
+              endSize: 2,
+              color: Math.random() < 0.5 ? "#d91e1e" : "#ff6a2b",
+              alpha: 0.55,
+              shape: "afterimage"
+            });
+          }
+
+          // Dash collision damage
+          for (const o of orks) {
+            if (o.dying || player.dashHitIds.has(o.id)) continue;
+            if (rectsOverlap(player.x - 4, player.y, player.w + 8, player.h, o.x, o.y, o.w, o.h)) {
+              player.dashHitIds.add(o.id);
+              damageOrk(o, DASH_DAMAGE, player.dashDir * DASH_KNOCKBACK, DASH_POP_VY, "dash");
+            }
+          }
+
+          if (player.dashTimer === 0) {
+            player.vx *= 0.25;
+          }
+          return;
+        }
+
+        // Trigger Special 1: Dash (Shift) — disabled while inside Tank
+        if (player.tankTimer <= 0 && input.wasPressed("ShiftLeft", "ShiftRight") && player.dashCooldown <= 0) {
+          player.dashTimer = DASH_DURATION;
+          player.dashCooldown = DASH_COOLDOWN;
+          player.dashDir = player.facing;
+          player.dashHitIds.clear();
+          player.dashTrailAccum = 0;
+          player.meleeTimer = 0; // cancel swing cleanly
+          camera.addShake(0.1, 3.5);
+          SFX.play("dash");
+          spawnFloatingText(player.x + player.w * 0.5, player.y - 12, "DASH!", "#ff9955");
+          return;
+        }
+
+        // Trigger Special 2: Inferno AOE (Enter)
+        if (input.wasPressed("Enter", "NumpadEnter") && player.infernoCooldown <= 0) {
+          player.infernoCooldown = INFERNO_COOLDOWN;
+          player.infernoFlash = 0.25;
+          const pcx = player.x + player.w * 0.5;
+          const pcy = player.y + player.h * 0.5;
+          spawnInfernoEffects(pcx, pcy);
+          SFX.play("inferno");
+          camera.addShake(INFERNO_SHAKE, 10);
+          spawnFloatingText(pcx, player.y - 20, "INFERNO!", "#ffdd44");
+
+          for (const o of orks) {
+            if (o.dying) continue;
+            const ocx = o.x + o.w * 0.5;
+            const ocy = o.y + o.h * 0.5;
+            const dx = ocx - pcx;
+            const dy = ocy - pcy;
+            const dist = Math.hypot(dx, dy);
+            if (dist <= INFERNO_RADIUS + o.w * 0.4) {
+              const dir = dx === 0 ? player.facing : dx / Math.abs(dx);
+              damageOrk(o, INFERNO_DAMAGE, dir * INFERNO_KNOCKBACK, INFERNO_POP_VY, "inferno");
+            }
+          }
+        }
+
+        // Trigger primary attack (Space): Tank shell / Bolter / Melta / Chainsword
+        if (input.wasPressed("Space") && player.meleeCooldown <= 0) {
+          if (player.tankTimer > 0) {
+            const pcx = player.x + player.w * 0.5;
+            const mx = pcx + player.facing * 56;
+            const my = player.y + 18;
+            player.meleeCooldown = PLAYER_TANK_FIRE_COOLDOWN;
+            player.tankRecoil = 0.2;
+            player.muzzleFlashTimer = 0.12;
+            playerProjectiles.push({
+              kind: "tankShell",
+              x: mx,
+              y: my,
+              vx: player.facing * PLAYER_TANK_SHELL_VX,
+              vy: PLAYER_TANK_SHELL_VY,
+              gravity: PLAYER_TANK_SHELL_GRAVITY,
+              life: 3.0,
+              rx: 10,
+              ry: 6,
+              smokeTimer: 0
+            });
+            for (let m = 0; m < 8; m++) {
+              spawnParticle({
+                x: mx,
+                y: my,
+                vx: player.facing * (120 + Math.random() * 140),
+                vy: -80 + (Math.random() - 0.5) * 110,
+                life: 0.12 + Math.random() * 0.1,
+                size: 4 + Math.random() * 4,
+                endSize: 0.5,
+                color: m % 2 === 0 ? "#fff5b8" : "#ff8811",
+                alpha: 0.95
+              });
+            }
+            camera.addShake(0.08, 3);
+            SFX.play("tank_fire");
+          } else if (player.weapon === "bolter") {
+            const mx = player.x + (player.facing === 1 ? player.w + 14 : -14);
+            const my = player.y + 28;
+            player.meleeCooldown = BOLTER_COOLDOWN;
+            player.muzzleFlashTimer = 0.08;
+            playerProjectiles.push({
+              kind: "bolter",
+              x: mx,
+              y: my,
+              vx: player.facing * BOLTER_SPEED,
+              vy: 0,
+              gravity: 0,
+              life: 1.4,
+              rx: 9,
+              ry: 4
+            });
+            for (let m = 0; m < 5; m++) {
+              spawnParticle({
+                x: mx,
+                y: my,
+                vx: player.facing * (130 + Math.random() * 120),
+                vy: (Math.random() - 0.5) * 70,
+                life: 0.08 + Math.random() * 0.06,
+                size: 3 + Math.random() * 2.5,
+                endSize: 0.4,
+                color: m % 2 === 0 ? "#fff8cc" : "#ffcc33",
+                alpha: 0.95
+              });
+            }
+            camera.addShake(0.04, 1.8);
+            SFX.play("bolter");
+            player.weaponAmmo--;
+            if (player.weaponAmmo <= 0) {
+              player.weapon = "sword";
+              player.weaponAmmo = 0;
+            }
+          } else if (player.weapon === "melta") {
+            const mx = player.x + (player.facing === 1 ? player.w + 16 : -16);
+            const my = player.y + 28;
+            player.meleeCooldown = MELTA_COOLDOWN;
+            player.muzzleFlashTimer = 0.16;
+            meltaBlasts.push({
+              x: mx,
+              y: my,
+              dir: player.facing,
+              length: MELTA_RANGE,
+              life: 0.24,
+              maxLife: 0.24
+            });
+            const colors = ["#ffffff", "#fff2a6", "#ff9922", "#ff4400"];
+            for (let m = 0; m < 30; m++) {
+              const dist = Math.random() * MELTA_RANGE;
+              const spreadY = (dist / MELTA_RANGE) * 34;
+              spawnParticle({
+                x: mx + player.facing * dist,
+                y: my + (Math.random() * 2 - 1) * (6 + spreadY),
+                vx: player.facing * (80 + Math.random() * 180),
+                vy: (Math.random() - 0.5) * 90 - 20,
+                life: 0.16 + Math.random() * 0.18,
+                size: 4 + Math.random() * 6,
+                endSize: 0.5,
+                color: colors[m % colors.length],
+                gravity: -60,
+                drag: 0.92,
+                alpha: 0.95
+              });
+            }
+            camera.addShake(0.2, 7.5);
+            SFX.play("melta");
+            spawnFloatingText(mx + player.facing * 80, my - 26, "MELTA!", "#ffaa33");
+
+            const bx = player.facing === 1 ? mx : mx - MELTA_RANGE;
+            const by = GROUND_Y - 110;
+            const bw = MELTA_RANGE;
+            const bh = 112;
+            for (const o of orks) {
+              if (o.dying) continue;
+              if (rectsOverlap(bx, by, bw, bh, o.x, o.y, o.w, o.h)) {
+                damageOrk(o, MELTA_DAMAGE, player.facing * 120, 0, "melta");
+              }
+            }
+            player.weaponAmmo--;
+            if (player.weaponAmmo <= 0) {
+              player.weapon = "sword";
+              player.weaponAmmo = 0;
+            }
+          } else {
+            player.meleeTimer = MELEE_DURATION;
+            player.meleeCooldown = MELEE_DURATION;
+            player.meleeHitIds.clear();
+            SFX.play("chainsword");
+          }
+        }
+
+        // Movement input (half speed while swinging; tank uses its own speed)
+        let moveDir = 0;
+        if (input.isHeld("KeyA", "ArrowLeft")) moveDir -= 1;
+        if (input.isHeld("KeyD", "ArrowRight")) moveDir += 1;
+
+        const baseSpeed = player.tankTimer > 0 ? PLAYER_TANK_SPEED : PLAYER_SPEED;
+        const speedMult = player.meleeTimer > 0 && player.tankTimer <= 0 ? 0.5 : 1.0;
+        if (moveDir !== 0) {
+          player.facing = moveDir;
+          player.vx = moveDir * baseSpeed * speedMult;
+        } else {
+          // Friction decay for knockback
+          player.vx *= Math.pow(0.001, dt);
+          if (Math.abs(player.vx) < 2) player.vx = 0;
+        }
+
+        const prevX = player.x;
+        player.x += player.vx * dt;
+        player.x = Math.max(0, Math.min(WORLD_WIDTH - player.w, player.x));
+        player.walkDist += Math.abs(player.x - prevX);
+        player.y = GROUND_Y - player.h;
+
+        // Update active melee swing
+        if (player.meleeTimer > 0) {
+          const elapsed = MELEE_DURATION - player.meleeTimer;
+          if (elapsed >= MELEE_ACTIVE_START && elapsed <= MELEE_ACTIVE_END) {
+            const hx = player.facing === 1
+              ? player.x + player.w - 4
+              : player.x - MELEE_RANGE_W + 4;
+            const hy = player.y + (player.h - MELEE_RANGE_H) * 0.5;
+            for (const o of orks) {
+              if (o.dying || player.meleeHitIds.has(o.id)) continue;
+              if (rectsOverlap(hx, hy, MELEE_RANGE_W, MELEE_RANGE_H, o.x, o.y, o.w, o.h)) {
+                player.meleeHitIds.add(o.id);
+                damageOrk(o, MELEE_DAMAGE, player.facing * MELEE_KNOCKBACK, -110, "melee");
+              }
+            }
+          }
+          player.meleeTimer = Math.max(0, player.meleeTimer - dt);
+        }
+      }
+
+      function updateTrapdoors(dt) {
+        for (let i = trapdoors.length - 1; i >= 0; i--) {
+          const td = trapdoors[i];
+          td.t += dt;
+
+          // Warning dust rising from seam
+          if (td.t < TRAPDOOR_WARN_TIME) {
+            td.dustTimer -= dt;
+            if (td.dustTimer <= 0) {
+              td.dustTimer = 0.06;
+              spawnParticle({
+                x: td.x + Math.random() * td.w,
+                y: GROUND_Y - 1,
+                vx: (Math.random() - 0.5) * 35,
+                vy: -35 - Math.random() * 45,
+                life: 0.35 + Math.random() * 0.2,
+                size: 4 + Math.random() * 3,
+                endSize: 10,
+                color: Math.random() < 0.5 ? "#7a6855" : "#5e544b",
+                gravity: -15,
+                drag: 0.96,
+                alpha: 0.65
+              });
+            }
+          }
+
+          // Play metallic hatch sound once when door starts swinging open
+          if (td.t >= TRAPDOOR_WARN_TIME && !td.openedSound) {
+            td.openedSound = true;
+            SFX.play("trapdoor", 0.7);
+          }
+
+          // Launch Ork/Gretchin out of the trap door in a parabolic arc (50/50 toward or away from player)
+          if (td.t >= TRAPDOOR_EMERGE_AT && !td.spawned) {
+            td.spawned = true;
+            const kind = td.kind || "normal";
+            const estW = kind === "big" ? BIG_ORK_W : kind === "gretchin" ? GRETCHIN_W : ORK_BASE_W;
+            const o = createOrk(td.x + (td.w - estW) * 0.5, 0, true, kind);
+            const toPlayer = (player.x + player.w * 0.5) >= (td.x + td.w * 0.5) ? 1 : -1;
+            const arcDir = Math.random() < 0.5 ? toPlayer : -toPlayer;
+            o.x = td.x + (td.w - o.w) * 0.5;
+            o.y = GROUND_Y - 4; // head just below surface
+            o.vy = TRAPDOOR_HOP_VY;
+            o.vx = arcDir * (200 + Math.random() * 110);
+            o.facing = arcDir;
+            o.onGround = false;
+            o.emerging = true;
+            orks.push(o);
+
+            // Burst dust + orange sparks upward
+            for (let d = 0; d < 10; d++) {
+              spawnParticle({
+                x: td.x + td.w * (0.15 + Math.random() * 0.7),
+                y: GROUND_Y - 2,
+                vx: (Math.random() - 0.5) * 140,
+                vy: -140 - Math.random() * 190,
+                life: 0.4 + Math.random() * 0.3,
+                size: 6 + Math.random() * 5,
+                endSize: 18,
+                color: d % 2 === 0 ? "#7a6855" : "#544940",
+                gravity: 120,
+                drag: 0.94,
+                alpha: 0.65
+              });
+            }
+            for (let s = 0; s < 6; s++) {
+              spawnParticle({
+                x: td.x + td.w * (0.2 + Math.random() * 0.6),
+                y: GROUND_Y - 2,
+                vx: (Math.random() - 0.5) * 180,
+                vy: -220 - Math.random() * 200,
+                life: 0.2 + Math.random() * 0.15,
+                size: 2.5 + Math.random() * 2,
+                endSize: 0.5,
+                color: s % 2 === 0 ? "#fff2a6" : "#ff9421",
+                gravity: 300,
+                drag: 0.95,
+                alpha: 0.95
+              });
+            }
+          }
+
+          if (td.t >= TRAPDOOR_TOTAL_TIME) {
+            trapdoors.splice(i, 1);
+          }
+        }
+      }
+
+      function updateOrks(dt) {
+        const pCenterX = player.x + player.w * 0.5;
+
+        for (let i = orks.length - 1; i >= 0; i--) {
+          const o = orks[i];
+
+          if (o.hitFlash > 0) o.hitFlash = Math.max(0, o.hitFlash - dt);
+          if (o.attackSwingTimer > 0) o.attackSwingTimer = Math.max(0, o.attackSwingTimer - dt);
+          if (o.recoilTimer > 0) o.recoilTimer = Math.max(0, o.recoilTimer - dt);
+
+          // Physics (gravity & knockback)
+          o.vy += GRAVITY * dt;
+          o.y += o.vy * dt;
+
+          if (o.emerging) {
+            if (o.vy >= 0) {
+              o.emerging = false;
+            }
+          } else if (o.y + o.h >= GROUND_Y) {
+            if (!o.onGround && o.vy > 200) {
+              // Dust puff when dropping onto ground
+              for (let d = 0; d < 6; d++) {
+                spawnParticle({
+                  x: o.x + o.w * (0.2 + Math.random() * 0.6),
+                  y: GROUND_Y - 2,
+                  vx: (Math.random() - 0.5) * 140,
+                  vy: -20 - Math.random() * 45,
+                  life: 0.35,
+                  size: 6,
+                  endSize: 16,
+                  color: "#6e5c4b",
+                  alpha: 0.5
+                });
+              }
+            }
+            o.y = GROUND_Y - o.h;
+            o.vy = 0;
+            o.onGround = true;
+          }
+
+          o.x += o.vx * dt;
+          o.vx *= Math.pow(o.onGround ? 0.02 : 0.72, dt);
+          if (Math.abs(o.vx) < 2) o.vx = 0;
+
+          if (o.dying) {
+            o.deathTimer += dt;
+            if (o.evaporating) {
+              // Emit rising orange/white/ash vapor particles while evaporating
+              const vaporColors = ["#ffffff", "#ffdd66", "#ff7711", "#8c8278"];
+              for (let v = 0; v < 3; v++) {
+                spawnParticle({
+                  x: o.x + Math.random() * o.w,
+                  y: o.y + Math.random() * o.h,
+                  vx: (Math.random() - 0.5) * 45,
+                  vy: -90 - Math.random() * 130,
+                  life: 0.28 + Math.random() * 0.25,
+                  size: 3.5 + Math.random() * 4.5,
+                  endSize: 0.6,
+                  color: vaporColors[Math.floor(Math.random() * vaporColors.length)],
+                  gravity: -120,
+                  drag: 0.96,
+                  alpha: 0.85
+                });
+              }
+              if (o.deathTimer >= EVAPORATE_DURATION) {
+                orks.splice(i, 1);
+              }
+            } else if (o.deathTimer >= ORK_DEATH_TIME) {
+              orks.splice(i, 1);
+            }
+            continue;
+          }
+
+          // Keep living Orks roughly inside world bounds
+          if (o.x < 0) {
+            o.x = 0;
+            if (o.vx < 0) o.vx = 0;
+          } else if (o.x + o.w > WORLD_WIDTH) {
+            o.x = WORLD_WIDTH - o.w;
+            if (o.vx > 0) o.vx = 0;
+          }
+
+          if (o.stunTimer > 0) {
+            o.stunTimer = Math.max(0, o.stunTimer - dt);
+            continue;
+          }
+
+          if (o.attackCooldown > 0) {
+            o.attackCooldown = Math.max(0, o.attackCooldown - dt);
+          }
+
+          // Big Ork & Tank exhaust smoke puffs
+          if ((o.big || o.tank) && o.onGround) {
+            o.exhaustTimer -= dt;
+            if (o.exhaustTimer <= 0) {
+              o.exhaustTimer = o.tank ? 0.22 + Math.random() * 0.2 : 0.28 + Math.random() * 0.25;
+              const pipeX = o.tank
+                ? o.x + o.w * 0.5 - o.facing * 38 * o.scale
+                : o.x + o.w * 0.5 - o.facing * 20 * o.scale;
+              const pipeY = o.tank ? o.y + 4 * o.scale : o.y + 6 * o.scale;
+              spawnParticle({
+                x: pipeX,
+                y: pipeY,
+                vx: -o.facing * (12 + Math.random() * 18),
+                vy: -45 - Math.random() * 30,
+                life: 0.55 + Math.random() * 0.3,
+                size: o.tank ? 5.5 : 4,
+                endSize: o.tank ? 17 : 14,
+                color: o.tank ? "#474440" : "#5e5a56",
+                gravity: -20,
+                drag: 0.96,
+                alpha: o.tank ? 0.58 : 0.48
+              });
+            }
+          }
+
+          const oCenterX = o.x + o.w * 0.5;
+          const distX = pCenterX - oCenterX;
+          const absDist = Math.abs(distX);
+
+          // Tank enemy: RANGED ATTACK ONLY (never enters melee windup)
+          if (o.tank) {
+            const onScreen = oCenterX > camera.x + 25 && oCenterX < camera.x + CANVAS_W - 25;
+            if (o.aimTimer > 0) {
+              o.facing = distX >= 0 ? 1 : -1;
+              o.aimTimer -= dt;
+              if (o.aimTimer <= 0) {
+                const muzzleX = oCenterX + o.facing * 60 * o.scale;
+                const muzzleY = o.y + o.h * 0.38;
+                bullets.push({
+                  x: muzzleX,
+                  y: muzzleY,
+                  vx: o.facing * TANK_SHELL_SPEED,
+                  life: 2.4,
+                  damage: TANK_SHELL_DAMAGE,
+                  rx: 11,
+                  ry: 5,
+                  kind: "shell",
+                  smokeTimer: 0
+                });
+                // Heavy muzzle flash + smoke
+                for (let m = 0; m < 10; m++) {
+                  spawnParticle({
+                    x: muzzleX,
+                    y: muzzleY,
+                    vx: o.facing * (140 + Math.random() * 180),
+                    vy: (Math.random() - 0.5) * 130,
+                    life: 0.14 + Math.random() * 0.12,
+                    size: 5 + Math.random() * 5,
+                    endSize: 0.6,
+                    color: m % 2 === 0 ? "#fff5b8" : "#ff6a1a",
+                    alpha: 0.95
+                  });
+                }
+                for (let s = 0; s < 4; s++) {
+                  spawnParticle({
+                    x: muzzleX,
+                    y: muzzleY,
+                    vx: o.facing * (60 + Math.random() * 90),
+                    vy: -25 - Math.random() * 55,
+                    life: 0.45 + Math.random() * 0.25,
+                    size: 7 + Math.random() * 4,
+                    endSize: 18,
+                    color: "#69645e",
+                    gravity: -20,
+                    drag: 0.94,
+                    alpha: 0.55
+                  });
+                }
+                o.recoilTimer = 0.2;
+                o.vx = -o.facing * 70;
+                camera.addShake(0.09, 3.5);
+                SFX.play("tank_fire", 0.85);
+                o.gunCooldown =
+                  TANK_GUN_COOLDOWN_MIN +
+                  Math.random() * (TANK_GUN_COOLDOWN_MAX - TANK_GUN_COOLDOWN_MIN);
+              }
+            } else if (o.onGround) {
+              o.facing = distX >= 0 ? 1 : -1;
+              o.gunCooldown -= dt;
+              let startedAiming = false;
+              if (o.gunCooldown <= 0) {
+                if (onScreen && absDist >= TANK_RANGE_MIN && absDist <= TANK_RANGE_MAX) {
+                  o.aimTimer = TANK_AIM_TIME;
+                  startedAiming = true;
+                } else {
+                  o.gunCooldown = 0.3;
+                }
+              }
+
+              if (!startedAiming) {
+                let step = 0;
+                if (!onScreen || absDist > TANK_STANDOFF_MAX) {
+                  step = o.facing * o.speed * dt;
+                } else if (absDist < TANK_STANDOFF_MIN) {
+                  step = -o.facing * o.speed * 0.55 * dt;
+                }
+                if (step !== 0) {
+                  o.x = Math.max(12, Math.min(WORLD_WIDTH - o.w - 12, o.x + step));
+                  o.walkDist += Math.abs(step);
+                }
+              }
+            }
+            continue;
+          }
+
+          const attackReach = o.big
+            ? BIG_ORK_ATTACK_RANGE
+            : o.gretchin
+              ? GRETCHIN_ATTACK_RANGE
+              : ORK_ATTACK_RANGE + (o.w - ORK_BASE_W) * 0.4;
+          const windupDur = o.big ? BIG_ORK_WINDUP : o.gretchin ? GRETCHIN_WINDUP : ORK_WINDUP;
+          const meleeDmg = o.big ? BIG_ORK_DAMAGE : o.gretchin ? GRETCHIN_DAMAGE : ORK_DAMAGE;
+          const attackCd = o.gretchin ? GRETCHIN_ATTACK_COOLDOWN : ORK_ATTACK_COOLDOWN;
+
+          if (o.windupTimer > 0) {
+            // Wind-up raised arm before strike
+            o.windupTimer -= dt;
+            if (o.windupTimer <= 0) {
+              o.attackSwingTimer = o.gretchin ? 0.16 : 0.24;
+              o.attackCooldown = attackCd;
+              const verticalClose = Math.abs((o.y + o.h) - (player.y + player.h)) < 56;
+              if (absDist <= attackReach + 24 && verticalClose) {
+                damagePlayer(meleeDmg, oCenterX);
+              }
+            }
+          } else if (o.big && o.aimTimer > 0) {
+            // Aiming shoota before firing
+            o.facing = distX >= 0 ? 1 : -1;
+            o.aimTimer -= dt;
+            if (o.aimTimer <= 0) {
+              const muzzleX = oCenterX + o.facing * 44 * o.scale;
+              const muzzleY = o.y + o.h * 0.42;
+              bullets.push({
+                x: muzzleX,
+                y: muzzleY,
+                vx: o.facing * BULLET_SPEED,
+                life: 2.0,
+                damage: BULLET_DAMAGE,
+                rx: 7,
+                ry: 3,
+                kind: "bullet"
+              });
+              // Muzzle flash particles (yellow/white)
+              for (let m = 0; m < 6; m++) {
+                spawnParticle({
+                  x: muzzleX,
+                  y: muzzleY,
+                  vx: o.facing * (110 + Math.random() * 140),
+                  vy: (Math.random() - 0.5) * 90,
+                  life: 0.1 + Math.random() * 0.08,
+                  size: 4 + Math.random() * 4,
+                  endSize: 0.5,
+                  color: m % 2 === 0 ? "#fff5b8" : "#ffaa22",
+                  alpha: 0.95
+                });
+              }
+              camera.addShake(0.05, 2);
+              SFX.play("ork_gun", 0.8);
+              o.gunCooldown = GUN_COOLDOWN_MIN + Math.random() * (GUN_COOLDOWN_MAX - GUN_COOLDOWN_MIN);
+            }
+          } else if (o.onGround) {
+            o.facing = distX >= 0 ? 1 : -1;
+
+            // Big Ork ranged attack trigger
+            let startedAiming = false;
+            if (o.big) {
+              o.gunCooldown -= dt;
+              const onScreen = oCenterX > camera.x + 20 && oCenterX < camera.x + CANVAS_W - 20;
+              if (o.gunCooldown <= 0) {
+                if (onScreen && absDist >= GUN_RANGE_MIN && absDist <= GUN_RANGE_MAX) {
+                  o.aimTimer = GUN_AIM_TIME;
+                  startedAiming = true;
+                } else {
+                  o.gunCooldown = 0.3; // recheck shortly
+                }
+              }
+            }
+
+            if (!startedAiming) {
+              if (absDist <= attackReach && o.attackCooldown <= 0) {
+                o.windupTimer = windupDur;
+              } else if (absDist > attackReach * 0.85) {
+                const step = o.facing * o.speed * dt;
+                o.x += step;
+                o.walkDist += Math.abs(step);
+              }
+            }
+          }
+        }
+
+        // Push living Orks slightly apart so they don't fully stack
+        for (let i = 0; i < orks.length; i++) {
+          const a = orks[i];
+          if (a.dying) continue;
+          for (let j = i + 1; j < orks.length; j++) {
+            const b = orks[j];
+            if (b.dying) continue;
+            const acx = a.x + a.w * 0.5;
+            const bcx = b.x + b.w * 0.5;
+            const minGap = (a.w + b.w) * 0.42;
+            const dx = bcx - acx;
+            const overlap = minGap - Math.abs(dx);
+            if (overlap > 0 && Math.abs(a.y - b.y) < 30) {
+              const push = (dx === 0 ? (i % 2 === 0 ? 1 : -1) : Math.sign(dx)) * overlap;
+              let aShare = 0.5;
+              let bShare = 0.5;
+              if (a.tank && !b.tank) {
+                aShare = 0.1;
+                bShare = 0.9;
+              } else if (b.tank && !a.tank) {
+                aShare = 0.9;
+                bShare = 0.1;
+              }
+              a.x = Math.max(0, Math.min(WORLD_WIDTH - a.w, a.x - push * aShare * 6 * dt));
+              b.x = Math.max(0, Math.min(WORLD_WIDTH - b.w, b.x + push * bShare * 6 * dt));
+            }
+          }
+        }
+      }
+
+      function getActiveSwordParryBox(p) {
+        if (p.meleeTimer <= 0) return null;
+        const elapsed = MELEE_DURATION - p.meleeTimer;
+        if (elapsed < 0.02 || elapsed > 0.28) return null;
+        const w = MELEE_RANGE_W + 16;
+        return {
+          x: p.facing === 1 ? p.x + p.w * 0.3 : p.x + p.w * 0.7 - w,
+          y: p.y - 4,
+          w,
+          h: p.h + 8
+        };
+      }
+
+      function updateBullets(dt) {
+        const parryBox = getActiveSwordParryBox(player);
+
+        for (let i = bullets.length - 1; i >= 0; i--) {
+          const b = bullets[i];
+          const rx = b.rx || 7;
+          const ry = b.ry || 3;
+          const dmg = b.damage || BULLET_DAMAGE;
+
+          b.life -= dt;
+          b.x += b.vx * dt;
+
+          // Smoke trail for tank shells
+          if (b.kind === "shell") {
+            b.smokeTimer = (b.smokeTimer || 0) - dt;
+            if (b.smokeTimer <= 0) {
+              b.smokeTimer = 0.04;
+              spawnParticle({
+                x: b.x - Math.sign(b.vx) * 10,
+                y: b.y + (Math.random() - 0.5) * 4,
+                vx: -Math.sign(b.vx) * 20,
+                vy: -12 - Math.random() * 20,
+                life: 0.28 + Math.random() * 0.14,
+                size: 5,
+                endSize: 12,
+                color: Math.random() < 0.35 ? "#ff9436" : "#6b6560",
+                gravity: -15,
+                drag: 0.94,
+                alpha: 0.55
+              });
+            }
+          }
+
+          if (b.life <= 0 || b.x < -40 || b.x > WORLD_WIDTH + 40) {
+            bullets.splice(i, 1);
+            continue;
+          }
+
+          // 1. Sword parry check (before player body check)
+          if (
+            parryBox &&
+            rectsOverlap(
+              b.x - rx, b.y - ry, rx * 2, ry * 2,
+              parryBox.x, parryBox.y, parryBox.w, parryBox.h
+            )
+          ) {
+            bullets.splice(i, 1);
+            const parryColors = ["#ffe066", "#7ef4ff", "#ffffff"];
+            for (let s = 0; s < 10; s++) {
+              const speed = 130 + Math.random() * 220;
+              const spread = (Math.random() - 0.5) * 2.1;
+              const angle = player.facing >= 0 ? spread : Math.PI + spread;
+              spawnParticle({
+                x: b.x,
+                y: b.y,
+                vx: Math.cos(angle) * speed,
+                vy: Math.sin(angle) * speed - 30,
+                life: 0.18 + Math.random() * 0.14,
+                size: 3 + Math.random() * 2,
+                endSize: 0.5,
+                color: parryColors[s % parryColors.length],
+                gravity: 120,
+                drag: 0.92,
+                alpha: 0.98
+              });
+            }
+            shockwaves.push({
+              x: b.x,
+              y: b.y,
+              radius: 6,
+              maxRadius: 34,
+              life: 0.16,
+              maxLife: 0.16
+            });
+            spawnFloatingText(b.x, b.y - 12, "PARRY!", "#ffe066");
+            SFX.play("parry");
+            camera.addShake(0.06, 2.5);
+            continue;
+          }
+
+          // 2. Dash dodge check — dash passes cleanly past projectiles
+          if (player.dashTimer > 0) {
+            continue;
+          }
+
+          // 3. Player hit check
+          if (rectsOverlap(b.x - rx, b.y - ry, rx * 2, ry * 2, player.x, player.y, player.w, player.h)) {
+            spawnHitSparks(b.x, b.y, b.vx >= 0 ? 1 : -1, 5, false);
+            damagePlayer(dmg, b.x);
+            bullets.splice(i, 1);
+          }
+        }
+      }
+
+      function detonatePlayerTankShell(x, y) {
+        shockwaves.push({
+          x,
+          y,
+          radius: 12,
+          maxRadius: PLAYER_TANK_AOE_RADIUS,
+          life: 0.3,
+          maxLife: 0.3
+        });
+
+        const fireColors = ["#fff3a1", "#ffd038", "#ff8811", "#e83b14"];
+        for (let i = 0; i < 45; i++) {
+          const angle = Math.random() * Math.PI * 2;
+          const speed = 80 + Math.random() * 270;
+          spawnParticle({
+            x,
+            y,
+            vx: Math.cos(angle) * speed,
+            vy: Math.sin(angle) * speed - 85,
+            life: 0.28 + Math.random() * 0.34,
+            size: 7 + Math.random() * 10,
+            endSize: 1,
+            color: fireColors[i % fireColors.length],
+            gravity: -120,
+            drag: 0.93,
+            alpha: 0.95
+          });
+        }
+
+        const dustColors = ["#6e5c4b", "#594a3c", "#7a6f66"];
+        for (let i = 0; i < 20; i++) {
+          const side = Math.random() < 0.5 ? -1 : 1;
+          spawnParticle({
+            x: x + side * (Math.random() * 48),
+            y: Math.min(GROUND_Y - 2, y + (Math.random() - 0.5) * 20),
+            vx: side * (60 + Math.random() * 140),
+            vy: -30 - Math.random() * 80,
+            life: 0.5 + Math.random() * 0.35,
+            size: 8 + Math.random() * 8,
+            endSize: 24 + Math.random() * 12,
+            color: dustColors[i % dustColors.length],
+            gravity: -20,
+            drag: 0.92,
+            alpha: 0.6
+          });
+        }
+
+        camera.addShake(0.18, 6.5);
+        SFX.play("tank_aoe");
+
+        for (const o of orks) {
+          if (o.dying) continue;
+          const ocx = o.x + o.w * 0.5;
+          const ocy = o.y + o.h * 0.5;
+          const dist = Math.hypot(ocx - x, ocy - y);
+          if (dist <= PLAYER_TANK_AOE_RADIUS + o.w * 0.4) {
+            const dir = ocx === x ? player.facing : Math.sign(ocx - x);
+            damageOrk(o, PLAYER_TANK_DAMAGE, dir * 420, -280, "tankShell");
+          }
+        }
+      }
+
+      function updatePlayerProjectiles(dt) {
+        for (let i = meltaBlasts.length - 1; i >= 0; i--) {
+          meltaBlasts[i].life -= dt;
+          if (meltaBlasts[i].life <= 0) meltaBlasts.splice(i, 1);
+        }
+
+        for (let i = playerProjectiles.length - 1; i >= 0; i--) {
+          const p = playerProjectiles[i];
+          p.life -= dt;
+          p.vy += p.gravity * dt;
+          p.x += p.vx * dt;
+          p.y += p.vy * dt;
+
+          if (p.life <= 0 || p.x < -60 || p.x > WORLD_WIDTH + 60) {
+            playerProjectiles.splice(i, 1);
+            continue;
+          }
+
+          if (p.kind === "tankShell") {
+            p.smokeTimer = (p.smokeTimer || 0) - dt;
+            if (p.smokeTimer <= 0) {
+              p.smokeTimer = 0.035;
+              spawnParticle({
+                x: p.x,
+                y: p.y,
+                vx: -Math.sign(p.vx) * 20,
+                vy: -15 - Math.random() * 15,
+                life: 0.25 + Math.random() * 0.12,
+                size: 5,
+                endSize: 13,
+                color: Math.random() < 0.35 ? "#ff9436" : "#6b6560",
+                gravity: -15,
+                drag: 0.94,
+                alpha: 0.55
+              });
+            }
+
+            if (p.y >= GROUND_Y - 4) {
+              detonatePlayerTankShell(p.x, GROUND_Y - 6);
+              playerProjectiles.splice(i, 1);
+              continue;
+            }
+
+            let hit = false;
+            for (const o of orks) {
+              if (o.dying) continue;
+              if (rectsOverlap(p.x - p.rx, p.y - p.ry, p.rx * 2, p.ry * 2, o.x, o.y, o.w, o.h)) {
+                detonatePlayerTankShell(p.x, p.y);
+                hit = true;
+                break;
+              }
+            }
+            if (hit) {
+              playerProjectiles.splice(i, 1);
+            }
+          } else if (p.kind === "bolter") {
+            let hit = false;
+            for (const o of orks) {
+              if (o.dying) continue;
+              if (rectsOverlap(p.x - p.rx, p.y - p.ry, p.rx * 2, p.ry * 2, o.x, o.y, o.w, o.h)) {
+                damageOrk(o, BOLTER_DAMAGE, Math.sign(p.vx) * 220, -100, "bolter");
+                hit = true;
+                break;
+              }
+            }
+            if (hit) {
+              playerProjectiles.splice(i, 1);
+            }
+          }
+        }
+      }
+
+      function updateItems(dt) {
+        // Timed supply drop
+        itemSpawnTimer -= dt;
+        if (itemSpawnTimer <= 0) {
+          itemSpawnTimer = ITEM_SPAWN_MIN + Math.random() * (ITEM_SPAWN_MAX - ITEM_SPAWN_MIN);
+          if (items.length < MAX_GROUND_ITEMS) {
+            const minX = Math.max(60, camera.x + 70);
+            const maxX = Math.min(WORLD_WIDTH - 90, camera.x + CANVAS_W - 100);
+            const pCenterX = player.x + player.w * 0.5;
+            let dropX = minX;
+            for (let attempt = 0; attempt < 6; attempt++) {
+              dropX = minX + Math.random() * Math.max(0, maxX - minX);
+              if (Math.abs(dropX + ITEM_SIZE * 0.5 - pCenterX) >= 100) break;
+            }
+            const kind = pickRandomItemKind();
+            const size = kind === "bigMedkit" ? BIG_MEDKIT_SIZE : ITEM_SIZE;
+            spawnItem(kind, dropX, -size, false);
+          }
+        }
+
+        for (let i = items.length - 1; i >= 0; i--) {
+          const item = items[i];
+          item.life -= dt;
+          item.bobTimer += dt;
+          if (item.life <= 0) {
+            items.splice(i, 1);
+            continue;
+          }
+
+          if (!item.onGround) {
+            item.vy += item.gravity * dt;
+            item.y += item.vy * dt;
+            if (item.y + item.h >= GROUND_Y) {
+              item.y = GROUND_Y - item.h;
+              item.vy = 0;
+              item.onGround = true;
+            }
+          }
+
+          // Pickup check
+          if (rectsOverlap(item.x - 4, item.y - 4, item.w + 8, item.h + 8, player.x, player.y, player.w, player.h)) {
+            const px = player.x + player.w * 0.5;
+            const py = player.y + player.h * 0.5;
+            const burst = (count, colors, speedBase) => {
+              for (let p = 0; p < count; p++) {
+                const a = (Math.PI * 2 * p) / count;
+                spawnParticle({
+                  x: px,
+                  y: py,
+                  vx: Math.cos(a) * (speedBase + Math.random() * 80),
+                  vy: Math.sin(a) * (speedBase + Math.random() * 80) - 30,
+                  life: 0.38 + Math.random() * 0.25,
+                  size: 4 + Math.random() * 3,
+                  endSize: 0.5,
+                  color: colors[p % colors.length],
+                  alpha: 0.95
+                });
+              }
+            };
+
+            if (item.kind === "shield") {
+              player.shieldTimer = SHIELD_DURATION;
+              SFX.play("pickup_powerup");
+              spawnFloatingText(px, player.y - 18, "SHIELD!", "#4de8ff");
+              burst(14, ["#4de8ff", "#ffd24d"], 90);
+            } else if (item.kind === "bigMedkit") {
+              player.hp = Math.min(player.maxHp, player.hp + BIG_MEDKIT_HEAL);
+              SFX.play("pickup_big_medkit");
+              spawnFloatingText(px, player.y - 18, "LARGE MEDKIT!", "#5dff7a");
+              burst(18, ["#5dff7a", "#ffd24d", "#ffffff"], 80);
+            } else if (item.kind === "bolter") {
+              player.weapon = "bolter";
+              player.weaponAmmo = BOLTER_AMMO;
+              SFX.play("pickup_powerup");
+              spawnFloatingText(px, player.y - 18, "BOLTER!", "#ffcf40");
+              burst(14, ["#ffcf40", "#ff9922"], 85);
+            } else if (item.kind === "melta") {
+              player.weapon = "melta";
+              player.weaponAmmo = MELTA_AMMO;
+              SFX.play("pickup_powerup");
+              spawnFloatingText(px, player.y - 18, "MELTA GUN!", "#ff8833");
+              burst(16, ["#ff8833", "#ffffff"], 95);
+            } else if (item.kind === "tank") {
+              enterPlayerTank();
+              SFX.play("pickup_tank");
+              spawnFloatingText(player.x + player.w * 0.5, player.y - 18, "TANK!", "#ff5544");
+              burst(18, ["#ff5544", "#ffd24d"], 100);
+            } else {
+              player.hp = Math.min(player.maxHp, player.hp + MEDKIT_HEAL);
+              SFX.play("pickup_medkit");
+              spawnFloatingText(px, player.y - 18, "MEDKIT!", "#5dff7a");
+              burst(12, ["#5dff7a", "#ffffff"], 70);
+            }
+            items.splice(i, 1);
+          }
+        }
+      }
+
+      function updateGibs(dt) {
+        for (let i = gibs.length - 1; i >= 0; i--) {
+          const g = gibs[i];
+          g.life -= dt;
+          if (g.life <= 0) {
+            gibs.splice(i, 1);
+            continue;
+          }
+
+          g.vy += GRAVITY * dt;
+          g.x += g.vx * dt;
+          g.y += g.vy * dt;
+          g.rot += g.vrot * dt;
+
+          const halfH = Math.max(g.w, g.h) * 0.35;
+          if (g.y + halfH >= GROUND_Y) {
+            g.y = GROUND_Y - halfH;
+            if (Math.abs(g.vy) > 45) {
+              g.vy *= -0.35;
+              g.vx *= 0.6;
+              g.vrot *= 0.6;
+              g.bounces++;
+            } else {
+              g.vy = 0;
+              g.vx *= 0.7;
+              g.vrot *= 0.5;
+              if (Math.abs(g.vx) < 4) g.vx = 0;
+              if (Math.abs(g.vrot) < 0.2) g.vrot = 0;
+            }
+          }
+        }
+      }
+
+      function updateParticles(dt) {
+        for (let i = particles.length - 1; i >= 0; i--) {
+          const p = particles[i];
+          p.life -= dt;
+          if (p.life <= 0) {
+            particles.splice(i, 1);
+            continue;
+          }
+          p.vy += p.gravity * dt;
+          const damp = Math.pow(p.drag, dt * 60);
+          p.vx *= damp;
+          p.vy *= damp;
+          p.x += p.vx * dt;
+          p.y += p.vy * dt;
+        }
+
+        for (let i = shockwaves.length - 1; i >= 0; i--) {
+          const sw = shockwaves[i];
+          sw.life -= dt;
+          if (sw.life <= 0) {
+            shockwaves.splice(i, 1);
+            continue;
+          }
+          const t = 1 - sw.life / sw.maxLife;
+          const eased = 1 - Math.pow(1 - t, 3);
+          sw.radius = 16 + (sw.maxRadius - 16) * eased;
+        }
+
+        for (let i = floatingTexts.length - 1; i >= 0; i--) {
+          const ft = floatingTexts[i];
+          ft.life -= dt;
+          if (ft.life <= 0) {
+            floatingTexts.splice(i, 1);
+            continue;
+          }
+          ft.y += ft.vy * dt;
+          ft.vy *= 0.92;
+        }
+      }
+
+      // ============================================================
+      // RENDER HELPERS
+      // ============================================================
+      function drawRoundedRect(ctx, x, y, w, h, r) {
+        ctx.beginPath();
+        ctx.moveTo(x + r, y);
+        ctx.lineTo(x + w - r, y);
+        ctx.quadraticCurveTo(x + w, y, x + w, y + r);
+        ctx.lineTo(x + w, y + h - r);
+        ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+        ctx.lineTo(x + r, y + h);
+        ctx.quadraticCurveTo(x, y + h, x, y + h - r);
+        ctx.lineTo(x, y + r);
+        ctx.quadraticCurveTo(x, y, x + r, y);
+        ctx.closePath();
+      }
+
+      function drawBackground() {
+        // Hellish dark orange/red sky gradient
+        const sky = ctx.createLinearGradient(0, 0, 0, GROUND_Y);
+        sky.addColorStop(0, "#120406");
+        sky.addColorStop(0.42, "#2f0b0b");
+        sky.addColorStop(0.75, "#6b1b10");
+        sky.addColorStop(1, "#a83819");
+        ctx.fillStyle = sky;
+        ctx.fillRect(0, 0, CANVAS_W, GROUND_Y);
+
+        // Subtle smoky sun/glow behind ruins
+        const glowX = CANVAS_W * 0.52 - camera.x * 0.05;
+        const glow = ctx.createRadialGradient(glowX, 260, 20, glowX, 260, 320);
+        glow.addColorStop(0, "rgba(255, 120, 40, 0.25)");
+        glow.addColorStop(1, "rgba(255, 50, 10, 0)");
+        ctx.fillStyle = glow;
+        ctx.fillRect(0, 0, CANVAS_W, GROUND_Y);
+
+        // Layer 1: Far gothic spires (parallax 0.2x)
+        const farScroll = camera.x * 0.2;
+        ctx.fillStyle = "#1c090a";
+        for (const s of bgFarSpires) {
+          const sx = s.x - farScroll;
+          if (sx + s.w < -40 || sx > CANVAS_W + 40) continue;
+          const sy = GROUND_Y - s.h;
+
+          ctx.fillRect(sx, sy, s.w, s.h);
+          if (s.spire) {
+            ctx.beginPath();
+            ctx.moveTo(sx + s.w * 0.15, sy);
+            ctx.lineTo(sx + s.w * 0.5, sy - (s.broken ? 25 : 65));
+            ctx.lineTo(sx + s.w * 0.85, sy);
+            ctx.closePath();
+            ctx.fill();
+          }
+          // Gothic lancet windows glowing dim orange
+          ctx.fillStyle = "rgba(180, 62, 22, 0.3)";
+          for (let w = 0; w < s.windowCount; w++) {
+            const wx = sx + (w + 1) * (s.w / (s.windowCount + 1)) - 4;
+            const wy = sy + 28 + (w % 2) * 18;
+            if (wy + 24 < GROUND_Y - 20) {
+              ctx.fillRect(wx, wy, 8, 22);
+            }
+          }
+          ctx.fillStyle = "#1c090a";
+        }
+
+        // Layer 2: Mid ruined walls & pillars (parallax 0.5x)
+        const midScroll = camera.x * 0.5;
+        ctx.fillStyle = "#2b1311";
+        for (const r of bgMidRuins) {
+          const rx = r.x - midScroll;
+          if (rx + r.w < -40 || rx > CANVAS_W + 40) continue;
+
+          ctx.beginPath();
+          ctx.moveTo(rx, GROUND_Y);
+          for (const n of r.notches) {
+            ctx.lineTo(rx + r.w * n.u, GROUND_Y - r.h * n.v);
+          }
+          ctx.lineTo(rx + r.w, GROUND_Y);
+          ctx.closePath();
+          ctx.fill();
+
+          if (r.archHole && r.w > 85) {
+            ctx.fillStyle = "#3f140e";
+            const aw = r.w * 0.28;
+            const ah = Math.min(36, r.h * 0.35);
+            const ax = rx + (r.w - aw) * 0.5;
+            ctx.beginPath();
+            ctx.arc(ax + aw * 0.5, GROUND_Y - ah * 0.65, aw * 0.5, Math.PI, 0);
+            ctx.lineTo(ax + aw, GROUND_Y);
+            ctx.lineTo(ax, GROUND_Y);
+            ctx.closePath();
+            ctx.fill();
+            ctx.fillStyle = "#2b1311";
+          }
+        }
+
+        // Ground strip (1.0x world scroll)
+        const groundGrad = ctx.createLinearGradient(0, GROUND_Y, 0, CANVAS_H);
+        groundGrad.addColorStop(0, "#4a3328");
+        groundGrad.addColorStop(0.18, "#31221b");
+        groundGrad.addColorStop(1, "#18100d");
+        ctx.fillStyle = groundGrad;
+        ctx.fillRect(0, GROUND_Y, CANVAS_W, CANVAS_H - GROUND_Y);
+
+        // Top curb highlight
+        ctx.fillStyle = "#6e4733";
+        ctx.fillRect(0, GROUND_Y, CANVAS_W, 4);
+
+        // Tile lines & cracks scrolling at 1x
+        ctx.strokeStyle = "rgba(0, 0, 0, 0.45)";
+        ctx.lineWidth = 2;
+        for (const g of bgGroundDetails) {
+          const gx = g.x - camera.x;
+          if (gx < -70 || gx > CANVAS_W + 70) continue;
+
+          // Flagstone seam
+          ctx.beginPath();
+          ctx.moveTo(gx, GROUND_Y + 4);
+          ctx.lineTo(gx, CANVAS_H);
+          ctx.stroke();
+
+          // Horizontal sub-seam
+          ctx.beginPath();
+          ctx.moveTo(gx, GROUND_Y + 34);
+          ctx.lineTo(gx + 64, GROUND_Y + 34);
+          ctx.stroke();
+
+          // Crack
+          ctx.beginPath();
+          ctx.moveTo(gx + g.crackOffset, GROUND_Y + 8);
+          ctx.lineTo(gx + g.crackOffset + 5, GROUND_Y + 8 + g.crackLen);
+          ctx.stroke();
+
+          // Stone / debris
+          ctx.fillStyle = "rgba(95, 72, 58, 0.55)";
+          ctx.fillRect(gx + g.pebbleX, GROUND_Y + g.pebbleY, g.pebbleW, 4);
+        }
+
+        // World boundary markers (battlefield barricades)
+        const leftEdgeX = -camera.x;
+        const rightEdgeX = WORLD_WIDTH - camera.x;
+        ctx.fillStyle = "#3a1e18";
+        if (leftEdgeX > -20) ctx.fillRect(leftEdgeX - 18, GROUND_Y - 120, 20, 120);
+        if (rightEdgeX < CANVAS_W + 20) ctx.fillRect(rightEdgeX - 2, GROUND_Y - 120, 20, 120);
+      }
+
+      // TODO: replace with sprite images
+      function drawPlayer(ctx, p) {
+        const cx = p.x + p.w * 0.5;
+        const cy = p.y + p.h * 0.5;
+
+        // Invulnerability blink after hit
+        if (p.invulnTimer > 0 && p.dashTimer <= 0) {
+          if (Math.floor(p.invulnTimer * 18) % 2 === 0) return;
+        }
+
+        // Blood Angel Tank mode!
+        if (p.tankTimer > 0) {
+          const bottomY = p.y + p.h;
+          const flash = p.hitFlash > 0;
+          const recoilShift = p.tankRecoil > 0 ? 6 : 0;
+
+          ctx.save();
+          ctx.fillStyle = "rgba(0,0,0,0.5)";
+          ctx.beginPath();
+          ctx.ellipse(cx, GROUND_Y + 3, 56, 8, 0, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+
+          ctx.save();
+          ctx.translate(cx, bottomY);
+          ctx.scale(p.facing, 1);
+
+          // Rear exhaust stack
+          ctx.fillStyle = flash ? "#fff" : "#2a2826";
+          ctx.fillRect(-42, -62, 9, 32);
+          ctx.fillStyle = flash ? "#fff" : "#d4a637";
+          ctx.fillRect(-44, -64, 13, 5);
+
+          // Heavy crimson hull
+          ctx.fillStyle = flash ? "#fff" : "#b51919";
+          drawRoundedRect(ctx, -48, -46, 98, 26, 5);
+          ctx.fill();
+          ctx.strokeStyle = flash ? "#fff" : "#e3b642";
+          ctx.lineWidth = 2;
+          ctx.stroke();
+
+          // Sloped front prow
+          ctx.fillStyle = flash ? "#fff" : "#8f1313";
+          ctx.beginPath();
+          ctx.moveTo(40, -46);
+          ctx.lineTo(54, -29);
+          ctx.lineTo(50, -20);
+          ctx.lineTo(40, -20);
+          ctx.closePath();
+          ctx.fill();
+          ctx.strokeStyle = flash ? "#fff" : "#e3b642";
+          ctx.lineWidth = 1.8;
+          ctx.stroke();
+
+          // Turret cupola
+          ctx.fillStyle = flash ? "#fff" : "#c92020";
+          drawRoundedRect(ctx, -26, -66, 50, 22, 6);
+          ctx.fill();
+          ctx.strokeStyle = flash ? "#fff" : "#e3b642";
+          ctx.lineWidth = 2;
+          ctx.stroke();
+
+          if (!flash) {
+            // Gold Blood Angel emblem on turret
+            ctx.fillStyle = "#e3b642";
+            ctx.beginPath();
+            ctx.moveTo(-2, -60);
+            ctx.lineTo(7, -56);
+            ctx.lineTo(3, -52);
+            ctx.lineTo(-2, -48);
+            ctx.lineTo(-7, -52);
+            ctx.lineTo(-11, -56);
+            ctx.closePath();
+            ctx.fill();
+          }
+
+          // Upward-angled cannon barrel (recoils on shot)
+          ctx.save();
+          ctx.translate(16 - recoilShift, -54);
+          ctx.rotate(-0.32);
+          ctx.fillStyle = flash ? "#fff" : "#2e2e30";
+          ctx.fillRect(0, -6, 46, 12);
+          ctx.fillStyle = flash ? "#fff" : "#d4a637";
+          ctx.fillRect(38, -8, 9, 16);
+          if (p.muzzleFlashTimer > 0) {
+            ctx.fillStyle = "rgba(255, 220, 90, 0.92)";
+            ctx.beginPath();
+            ctx.arc(52, 0, 12, 0, Math.PI * 2);
+            ctx.fill();
+          }
+          ctx.restore();
+
+          // Dark treads + 5 rotating wheels
+          ctx.fillStyle = flash ? "#fff" : "#1c1a1b";
+          drawRoundedRect(ctx, -50, -22, 100, 22, 10);
+          ctx.fill();
+          ctx.strokeStyle = "#4d4a47";
+          ctx.lineWidth = 2;
+          ctx.stroke();
+
+          const wheelAngle = p.walkDist * 0.08;
+          for (const wx of [-36, -18, 0, 18, 36]) {
+            ctx.save();
+            ctx.translate(wx, -11);
+            ctx.rotate(wheelAngle);
+            ctx.fillStyle = flash ? "#fff" : "#5e5a56";
+            ctx.beginPath();
+            ctx.arc(0, 0, 7, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.strokeStyle = "#1c1a1b";
+            ctx.lineWidth = 1.4;
+            ctx.stroke();
+            if (!flash) {
+              ctx.beginPath();
+              ctx.moveTo(-5.5, 0);
+              ctx.lineTo(5.5, 0);
+              ctx.moveTo(0, -5.5);
+              ctx.lineTo(0, 5.5);
+              ctx.stroke();
+            }
+            ctx.restore();
+          }
+          ctx.restore();
+
+          // Shield bubble scaled for tank
+          if (p.shieldTimer > 0) {
+            const showBubble = p.shieldTimer >= 2.5 || Math.floor(p.shieldTimer * 10) % 2 === 0;
+            if (showBubble) {
+              const pulse = 0.85 + Math.sin(titleBlinkTimer * 8) * 0.15;
+              ctx.save();
+              ctx.translate(cx, cy - 4);
+              ctx.fillStyle = `rgba(60, 220, 255, ${0.16 * pulse})`;
+              ctx.beginPath();
+              ctx.ellipse(0, 0, 62, 46, 0, 0, Math.PI * 2);
+              ctx.fill();
+              ctx.strokeStyle = `rgba(92, 230, 255, ${0.9 * pulse})`;
+              ctx.lineWidth = 3;
+              ctx.beginPath();
+              ctx.ellipse(0, 0, 62, 46, 0, 0, Math.PI * 2);
+              ctx.stroke();
+              ctx.restore();
+            }
+          }
+          return;
+        }
+
+        // Ground shadow
+        ctx.save();
+        ctx.fillStyle = "rgba(0,0,0,0.45)";
+        ctx.beginPath();
+        ctx.ellipse(cx, GROUND_Y + 2, 22, 6, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+
+        ctx.save();
+        ctx.translate(cx, cy);
+        ctx.scale(p.facing, 1);
+
+        // Subtle Inferno aura flash
+        if (p.infernoFlash > 0) {
+          ctx.fillStyle = `rgba(255, 160, 40, ${p.infernoFlash * 2.2})`;
+          ctx.beginPath();
+          ctx.arc(0, 0, 46, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        // Dash lean
+        if (p.dashTimer > 0) {
+          ctx.rotate(0.24);
+        }
+
+        const stride = Math.sin(p.walkDist * 0.14) * (Math.abs(p.vx) > 20 ? 7 : 0);
+        const flash = p.hitFlash > 0;
+
+        // Backpack (power unit)
+        ctx.fillStyle = flash ? "#fff" : "#6e0f0f";
+        drawRoundedRect(ctx, -22, -22, 14, 30, 3);
+        ctx.fill();
+        ctx.strokeStyle = flash ? "#fff" : "#2e0606";
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+        // Backpack vent tips
+        ctx.fillStyle = flash ? "#fff" : "#b88d2c";
+        ctx.fillRect(-21, -26, 5, 5);
+        ctx.fillRect(-14, -26, 5, 5);
+
+        // Back leg (black/dark steel + red greave trim)
+        ctx.fillStyle = flash ? "#fff" : "#1c1a1b";
+        drawRoundedRect(ctx, -10 - stride * 0.7, 12, 10, 22, 2);
+        ctx.fill();
+        ctx.fillStyle = flash ? "#fff" : "#8f1414";
+        ctx.fillRect(-11 - stride * 0.7, 22, 12, 10);
+
+        // Front leg
+        ctx.fillStyle = flash ? "#fff" : "#262224";
+        drawRoundedRect(ctx, 1 + stride * 0.7, 12, 10, 22, 2);
+        ctx.fill();
+        ctx.fillStyle = flash ? "#fff" : "#b51919";
+        ctx.fillRect(0 + stride * 0.7, 22, 12, 10);
+
+        // Torso (Blood Angel red power armor)
+        ctx.fillStyle = flash ? "#fff" : "#c41e1e";
+        drawRoundedRect(ctx, -13, -18, 26, 33, 6);
+        ctx.fill();
+        ctx.strokeStyle = flash ? "#fff" : "#4d0808";
+        ctx.lineWidth = 2;
+        ctx.stroke();
+
+        // Gold chest detail (Aquila / blood drop symbol)
+        if (!flash) {
+          ctx.fillStyle = "#e0b341";
+          ctx.beginPath();
+          ctx.moveTo(0, -10);
+          ctx.lineTo(9, -6);
+          ctx.lineTo(5, -2);
+          ctx.lineTo(0, 3);
+          ctx.lineTo(-5, -2);
+          ctx.lineTo(-9, -6);
+          ctx.closePath();
+          ctx.fill();
+
+          // Red drop gem in center
+          ctx.fillStyle = "#910c0c";
+          ctx.beginPath();
+          ctx.arc(0, -3, 2.3, 0, Math.PI * 2);
+          ctx.fill();
+
+          // Belt
+          ctx.fillStyle = "#3b2314";
+          ctx.fillRect(-13, 8, 26, 5);
+          ctx.fillStyle = "#e0b341";
+          ctx.fillRect(-3, 7, 6, 7);
+        }
+
+        // Back shoulder pauldron
+        ctx.fillStyle = flash ? "#fff" : "#781010";
+        ctx.beginPath();
+        ctx.arc(-11, -13, 9, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = flash ? "#fff" : "#d4a637";
+        ctx.lineWidth = 2;
+        ctx.stroke();
+
+        // Helmet
+        ctx.fillStyle = flash ? "#fff" : "#c92020";
+        drawRoundedRect(ctx, -9, -35, 19, 19, 7);
+        ctx.fill();
+        ctx.strokeStyle = flash ? "#fff" : "#4d0808";
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+
+        // Helmet crest / grill & green-black visor slit
+        if (!flash) {
+          ctx.fillStyle = "#0e1a0e";
+          ctx.fillRect(0, -28, 9, 4.5);
+          ctx.fillStyle = "#4dff6e";
+          ctx.fillRect(2, -27, 6, 2.5);
+          // Mouth grill lines
+          ctx.fillStyle = "#2b0c0c";
+          ctx.fillRect(2, -21, 7, 2);
+        }
+
+        // Front big shoulder pauldron (dark red with gold trim)
+        ctx.fillStyle = flash ? "#fff" : "#8f1313";
+        ctx.beginPath();
+        ctx.arc(7, -12, 10.5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = flash ? "#fff" : "#e3b642";
+        ctx.lineWidth = 2.5;
+        ctx.stroke();
+
+        // Equipped weapon arm: Bolter / Melta Gun / Chainsword
+        if (p.weapon === "bolter") {
+          ctx.save();
+          ctx.translate(6, -6);
+          // Front gauntlet
+          ctx.fillStyle = flash ? "#fff" : "#b51919";
+          drawRoundedRect(ctx, 0, -4, 13, 9, 3);
+          ctx.fill();
+          // Bolter body (dark gunmetal + crimson casing)
+          ctx.fillStyle = flash ? "#fff" : "#2f3338";
+          ctx.fillRect(8, -8, 28, 12);
+          ctx.fillStyle = flash ? "#fff" : "#9e1c1c";
+          ctx.fillRect(10, -7, 16, 6);
+          // Gold eagle trim & magazine
+          ctx.fillStyle = flash ? "#fff" : "#d4a637";
+          ctx.fillRect(16, -6, 6, 3);
+          ctx.fillStyle = flash ? "#fff" : "#222426";
+          ctx.fillRect(16, 4, 7, 10);
+          // Barrel muzzle
+          ctx.fillStyle = flash ? "#fff" : "#1a1c1e";
+          ctx.fillRect(36, -6, 6, 7);
+          if (p.muzzleFlashTimer > 0) {
+            ctx.fillStyle = "#fff5b8";
+            ctx.beginPath();
+            ctx.arc(45, -2.5, 7, 0, Math.PI * 2);
+            ctx.fill();
+          }
+          ctx.restore();
+        } else if (p.weapon === "melta") {
+          ctx.save();
+          ctx.translate(6, -6);
+          // Front gauntlet
+          ctx.fillStyle = flash ? "#fff" : "#b51919";
+          drawRoundedRect(ctx, 0, -4, 13, 9, 3);
+          ctx.fill();
+          // Heavy melta chassis
+          ctx.fillStyle = flash ? "#fff" : "#3a3633";
+          ctx.fillRect(6, -9, 24, 14);
+          // Side fuel canister (brass/copper)
+          ctx.fillStyle = flash ? "#fff" : "#b87a2c";
+          ctx.fillRect(12, 3, 12, 8);
+          // Glowing orange ribbed thermal barrel shroud
+          ctx.fillStyle = flash ? "#fff" : "#ff6a1a";
+          ctx.fillRect(28, -7, 16, 10);
+          ctx.fillStyle = flash ? "#fff" : "#2b2724";
+          ctx.fillRect(31, -8, 3, 12);
+          ctx.fillRect(36, -8, 3, 12);
+          ctx.fillRect(41, -8, 3, 12);
+          if (p.muzzleFlashTimer > 0) {
+            ctx.fillStyle = "rgba(255, 220, 110, 0.95)";
+            ctx.beginPath();
+            ctx.arc(47, -2, 10, 0, Math.PI * 2);
+            ctx.fill();
+          }
+          ctx.restore();
+        } else {
+          let swordAngle = 0.25;
+          if (p.dashTimer > 0) {
+            swordAngle = -0.05;
+          } else if (p.meleeTimer > 0) {
+            const t = 1 - p.meleeTimer / MELEE_DURATION;
+            if (t < 0.2) {
+              // Pull back
+              swordAngle = -1.6 + (t / 0.2) * -0.5;
+            } else if (t < 0.6) {
+              // Fast cleave down
+              const st = (t - 0.2) / 0.4;
+              swordAngle = -2.1 + st * 3.1;
+            } else {
+              // Recover
+              const rt = (t - 0.6) / 0.4;
+              swordAngle = 1.0 + rt * -0.75;
+            }
+          }
+
+          ctx.save();
+          ctx.translate(8, -6);
+          ctx.rotate(swordAngle);
+
+          // Gauntlet holding sword
+          ctx.fillStyle = flash ? "#fff" : "#b51919";
+          drawRoundedRect(ctx, 2, -5, 13, 9, 3);
+          ctx.fill();
+
+          // Chainsword hilt
+          ctx.fillStyle = flash ? "#fff" : "#2e2e30";
+          ctx.fillRect(11, -4, 8, 7);
+          ctx.fillStyle = flash ? "#fff" : "#d4a637";
+          ctx.fillRect(18, -7, 4, 13);
+
+          // Chainsword casing (red/gold)
+          ctx.fillStyle = flash ? "#fff" : "#9c1919";
+          ctx.fillRect(22, -6, 36, 9);
+          ctx.fillStyle = flash ? "#fff" : "#cfcfcf";
+          // Saw teeth
+          ctx.beginPath();
+          for (let tx = 23; tx < 57; tx += 5) {
+            ctx.moveTo(tx, 3);
+            ctx.lineTo(tx + 2.5, 6.5);
+            ctx.lineTo(tx + 5, 3);
+          }
+          ctx.fill();
+          ctx.fillStyle = flash ? "#fff" : "#242426";
+          ctx.fillRect(22, -6, 36, 2);
+
+          ctx.restore();
+        }
+        ctx.restore();
+
+        // Chainsword swoosh arc during active swing
+        if (p.meleeTimer > 0) {
+          const elapsed = MELEE_DURATION - p.meleeTimer;
+          if (elapsed >= MELEE_ACTIVE_START * 0.7 && elapsed <= MELEE_ACTIVE_END + 0.08) {
+            const alpha = Math.max(0, 1 - (elapsed - MELEE_ACTIVE_START) / 0.22);
+            ctx.save();
+            ctx.translate(cx, cy - 4);
+            ctx.scale(p.facing, 1);
+
+            ctx.strokeStyle = `rgba(255, 255, 255, ${alpha * 0.9})`;
+            ctx.lineWidth = 10 * alpha + 2;
+            ctx.beginPath();
+            ctx.arc(8, 0, 56, -1.25, 0.85);
+            ctx.stroke();
+
+            ctx.strokeStyle = `rgba(255, 50, 30, ${alpha * 0.8})`;
+            ctx.lineWidth = 18 * alpha + 4;
+            ctx.beginPath();
+            ctx.arc(8, 0, 48, -1.1, 0.75);
+            ctx.stroke();
+
+            ctx.restore();
+          }
+        }
+
+        // Active shield bubble
+        if (p.shieldTimer > 0) {
+          const showBubble = p.shieldTimer >= 2.5 || Math.floor(p.shieldTimer * 10) % 2 === 0;
+          if (showBubble) {
+            const pulse = 0.85 + Math.sin(titleBlinkTimer * 8) * 0.15;
+            ctx.save();
+            ctx.translate(cx, cy - 2);
+            ctx.fillStyle = `rgba(60, 220, 255, ${0.16 * pulse})`;
+            ctx.beginPath();
+            ctx.ellipse(0, 0, 32, 44, 0, 0, Math.PI * 2);
+            ctx.fill();
+
+            ctx.strokeStyle = `rgba(92, 230, 255, ${0.9 * pulse})`;
+            ctx.lineWidth = 2.8;
+            ctx.beginPath();
+            ctx.ellipse(0, 0, 32, 44, 0, 0, Math.PI * 2);
+            ctx.stroke();
+
+            ctx.strokeStyle = `rgba(255, 225, 130, ${0.55 * pulse})`;
+            ctx.lineWidth = 1.4;
+            ctx.beginPath();
+            ctx.ellipse(0, 0, 28, 40, 0, 0, Math.PI * 2);
+            ctx.stroke();
+            ctx.restore();
+          }
+        }
+      }
+
+      // TODO: replace with sprite images
+      function drawOrk(ctx, o) {
+        if (o.gibbed) return;
+        const cx = o.x + o.w * 0.5;
+        const bottomY = o.y + o.h;
+        const evapT = o.evaporating ? Math.min(1, o.deathTimer / EVAPORATE_DURATION) : 0;
+        const flash = o.hitFlash > 0 || (o.evaporating && evapT < 0.35);
+
+        let alpha = 1;
+        let deathRot = 0;
+        if (o.dying) {
+          if (o.evaporating) {
+            alpha = Math.max(0, 1 - evapT);
+            deathRot = 0;
+          } else {
+            const t = Math.min(1, o.deathTimer / ORK_DEATH_TIME);
+            alpha = 1 - t;
+            deathRot = o.fallDir * t * (Math.PI * 0.48);
+          }
+        }
+
+        // Ground shadow
+        if (o.y + o.h > GROUND_Y - 180) {
+          const heightFactor = Math.max(0.25, 1 - (GROUND_Y - (o.y + o.h)) / 240);
+          ctx.save();
+          ctx.fillStyle = `rgba(0,0,0,${0.4 * alpha * heightFactor})`;
+          ctx.beginPath();
+          ctx.ellipse(cx, GROUND_Y + 2, 21 * o.scale * heightFactor, 5 * heightFactor, 0, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+        }
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        ctx.translate(cx, bottomY);
+        ctx.rotate(deathRot);
+        ctx.scale(o.facing * o.scale, o.scale);
+        if (o.evaporating) {
+          ctx.scale(1 - evapT * 0.28, 1 + evapT * 0.18);
+          // Incandescent thermal glow halo behind dissolving body
+          ctx.fillStyle = `rgba(255, 130, 30, ${0.55 * (1 - evapT)})`;
+          ctx.beginPath();
+          ctx.ellipse(0, -30, 28, 36, 0, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        const stride = !o.dying && o.onGround ? Math.sin(o.walkDist * 0.16) * 5.5 : 0;
+
+        const skin = flash ? "#fff" : o.palette.skin;
+        const skinDark = flash ? "#fff" : o.palette.dark;
+        const armor = flash ? "#fff" : "#3a2b20";
+        const iron = flash ? "#fff" : "#5e5854";
+
+        // Legs (hunched stance)
+        ctx.fillStyle = flash ? "#fff" : "#2e241d";
+        drawRoundedRect(ctx, -14 - stride * 0.7, -20, 11, 20, 3);
+        ctx.fill();
+        drawRoundedRect(ctx, 2 + stride * 0.7, -20, 11, 20, 3);
+        ctx.fill();
+
+        // Hunched broad torso
+        ctx.fillStyle = skin;
+        drawRoundedRect(ctx, -19, -46, 38, 30, 8);
+        ctx.fill();
+
+        // Crude brown/black chest armor & leather strap
+        ctx.fillStyle = armor;
+        ctx.fillRect(-16, -42, 32, 16);
+        ctx.fillStyle = flash ? "#fff" : "#593e28";
+        ctx.fillRect(-17, -24, 34, 8); // belt/loincloth
+        if (!flash) {
+          ctx.strokeStyle = "#8a7f76";
+          ctx.lineWidth = 1.5;
+          ctx.strokeRect(-14, -40, 28, 12);
+          // Shoulder iron pad
+          ctx.fillStyle = iron;
+          ctx.beginPath();
+          ctx.arc(-14, -41, 8, Math.PI * 0.7, Math.PI * 2.1);
+          ctx.fill();
+        }
+
+        // Head (set forward & slightly lower for hunched Ork silhouette)
+        ctx.fillStyle = skin;
+        drawRoundedRect(ctx, -4, -58, 22, 20, 6);
+        ctx.fill();
+        ctx.strokeStyle = skinDark;
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+
+        if (!flash) {
+          // Pointy Ork ear
+          ctx.fillStyle = skin;
+          ctx.beginPath();
+          ctx.moveTo(-3, -51);
+          ctx.lineTo(-10, -56);
+          ctx.lineTo(-3, -47);
+          ctx.closePath();
+          ctx.fill();
+
+          // Red angry eyes
+          ctx.fillStyle = "#ff261f";
+          ctx.fillRect(6, -53, 5, 3);
+          ctx.fillRect(13, -53, 4, 3);
+          // Angry brow
+          ctx.strokeStyle = skinDark;
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.moveTo(5, -55);
+          ctx.lineTo(17, -53);
+          ctx.stroke();
+
+          // Big lower jaw + two white tusks
+          ctx.fillStyle = skinDark;
+          drawRoundedRect(ctx, 2, -45, 17, 8, 2);
+          ctx.fill();
+          ctx.fillStyle = "#f2eedf";
+          ctx.beginPath();
+          ctx.moveTo(7, -43);
+          ctx.lineTo(9, -49);
+          ctx.lineTo(11, -43);
+          ctx.moveTo(13, -43);
+          ctx.lineTo(15, -49);
+          ctx.lineTo(17, -43);
+          ctx.fill();
+        }
+
+        // Arm & crude cleaver (choppa)
+        let armAngle = 0.25;
+        if (o.windupTimer > 0) {
+          // Raised arm telegraph!
+          const wt = 1 - o.windupTimer / ORK_WINDUP;
+          armAngle = -1.75 - wt * 0.35;
+        } else if (o.attackSwingTimer > 0) {
+          armAngle = 0.95;
+        }
+
+        ctx.save();
+        ctx.translate(4, -36);
+        ctx.rotate(armAngle);
+
+        // Muscular green arm
+        ctx.fillStyle = skin;
+        drawRoundedRect(ctx, 0, -5, 18, 10, 4);
+        ctx.fill();
+
+        // Cleaver handle
+        ctx.fillStyle = flash ? "#fff" : "#3b2314";
+        ctx.fillRect(15, -3, 12, 6);
+
+        // Crude heavy cleaver blade
+        ctx.fillStyle = flash ? "#fff" : "#7a7570";
+        ctx.beginPath();
+        ctx.moveTo(23, -12);
+        ctx.lineTo(42, -9);
+        ctx.lineTo(45, 2);
+        ctx.lineTo(24, 5);
+        ctx.closePath();
+        ctx.fill();
+        ctx.strokeStyle = flash ? "#fff" : "#292624";
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+
+        ctx.restore();
+
+        // Telegraph flash ring during wind-up
+        if (!o.dying && o.windupTimer > 0 && o.windupTimer < 0.18) {
+          ctx.fillStyle = "rgba(255, 80, 40, 0.7)";
+          ctx.beginPath();
+          ctx.arc(8, -56, 4, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        // Small HP bar above damaged Orks (not points)
+        if (!o.dying && o.hp < o.maxHp) {
+          ctx.scale(o.facing, 1); // keep bar unflipped
+          const bw = 32;
+          const bh = 4;
+          const ratio = Math.max(0, o.hp / o.maxHp);
+          ctx.fillStyle = "rgba(0,0,0,0.65)";
+          ctx.fillRect(-bw * 0.5, -67, bw, bh);
+          ctx.fillStyle = "#d92b2b";
+          ctx.fillRect(-bw * 0.5, -67, bw * ratio, bh);
+        }
+
+        ctx.restore();
+      }
+
+      // TODO: replace with sprite images
+      function drawGretchin(ctx, o) {
+        if (o.gibbed) return;
+        const cx = o.x + o.w * 0.5;
+        const bottomY = o.y + o.h;
+        const evapT = o.evaporating ? Math.min(1, o.deathTimer / EVAPORATE_DURATION) : 0;
+        const flash = o.hitFlash > 0 || (o.evaporating && evapT < 0.35);
+
+        let alpha = 1;
+        let deathRot = 0;
+        if (o.dying) {
+          if (o.evaporating) {
+            alpha = Math.max(0, 1 - evapT);
+            deathRot = 0;
+          } else {
+            const t = Math.min(1, o.deathTimer / ORK_DEATH_TIME);
+            alpha = 1 - t;
+            deathRot = o.fallDir * t * (Math.PI * 0.48);
+          }
+        }
+
+        // Ground shadow
+        if (o.y + o.h > GROUND_Y - 180) {
+          const heightFactor = Math.max(0.25, 1 - (GROUND_Y - (o.y + o.h)) / 240);
+          ctx.save();
+          ctx.fillStyle = `rgba(0,0,0,${0.36 * alpha * heightFactor})`;
+          ctx.beginPath();
+          ctx.ellipse(cx, GROUND_Y + 2, 13 * o.scale * heightFactor, 3.5 * heightFactor, 0, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+        }
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        ctx.translate(cx, bottomY);
+        ctx.rotate(deathRot);
+        ctx.scale(o.facing * o.scale, o.scale);
+        if (o.evaporating) {
+          ctx.scale(1 - evapT * 0.28, 1 + evapT * 0.18);
+          ctx.fillStyle = `rgba(255, 130, 30, ${0.55 * (1 - evapT)})`;
+          ctx.beginPath();
+          ctx.ellipse(0, -19, 18, 24, 0, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        const stride = !o.dying && o.onGround ? Math.sin(o.walkDist * 0.28) * 5 : 0;
+        const skin = flash ? "#fff" : o.palette.skin;
+        const skinDark = flash ? "#fff" : o.palette.dark;
+        const rag = flash ? "#fff" : "#5c422c";
+        const ragLight = flash ? "#fff" : "#80603e";
+
+        // Scrawny thin legs (fast frantic stride)
+        ctx.fillStyle = skinDark;
+        drawRoundedRect(ctx, -7 - stride * 0.8, -13, 5, 13, 2);
+        ctx.fill();
+        ctx.fillStyle = skin;
+        drawRoundedRect(ctx, 2 + stride * 0.8, -13, 5, 13, 2);
+        ctx.fill();
+
+        // Diminutive hunched torso wrapped in tattered rags & twine
+        ctx.fillStyle = skin;
+        drawRoundedRect(ctx, -10, -24, 20, 14, 5);
+        ctx.fill();
+        ctx.fillStyle = rag;
+        ctx.beginPath();
+        ctx.moveTo(-10, -17);
+        ctx.lineTo(10, -17);
+        ctx.lineTo(11, -10);
+        ctx.lineTo(5, -13);
+        ctx.lineTo(0, -9);
+        ctx.lineTo(-5, -13);
+        ctx.lineTo(-10, -10);
+        ctx.closePath();
+        ctx.fill();
+        if (!flash) {
+          // Twine belt / diagonal rag strap
+          ctx.strokeStyle = ragLight;
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.moveTo(-8, -23);
+          ctx.lineTo(8, -14);
+          ctx.stroke();
+        }
+
+        // Long tattered pointed ears (pin back when stunned or dying)
+        const earPin = o.stunTimer > 0 || o.dying ? -0.35 : 0;
+        ctx.save();
+        ctx.translate(-5, -31);
+        ctx.rotate(earPin);
+        ctx.fillStyle = skinDark;
+        ctx.beginPath();
+        ctx.moveTo(0, -2);
+        ctx.lineTo(-16, -9);
+        ctx.lineTo(-11, -1);
+        ctx.lineTo(-13, 1);
+        ctx.lineTo(-1, 3);
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+
+        // Disproportionately large bulbous goblin head
+        ctx.fillStyle = skin;
+        ctx.beginPath();
+        ctx.ellipse(2, -31, 11, 9.5, 0.1, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = skinDark;
+        ctx.lineWidth = 1.2;
+        ctx.stroke();
+
+        // Long prominent pointy Gretchin nose (Orkus nasus!)
+        ctx.fillStyle = skin;
+        ctx.beginPath();
+        ctx.moveTo(10, -32);
+        ctx.lineTo(22, -28);
+        ctx.lineTo(10, -26);
+        ctx.closePath();
+        ctx.fill();
+        if (!flash) {
+          ctx.strokeStyle = skinDark;
+          ctx.lineWidth = 1;
+          ctx.stroke();
+        }
+
+        if (!flash) {
+          // Front tattered pointed ear
+          ctx.fillStyle = skin;
+          ctx.beginPath();
+          ctx.moveTo(-3, -30);
+          ctx.lineTo(-14, -34);
+          ctx.lineTo(-10, -28);
+          ctx.lineTo(-2, -26);
+          ctx.closePath();
+          ctx.fill();
+
+          // Beady angry red eyes
+          ctx.fillStyle = "#ff2b1f";
+          ctx.fillRect(4, -35, 3.5, 2.8);
+          ctx.fillRect(9, -34.5, 3, 2.5);
+
+          // Wide toothy jagged mouth
+          ctx.fillStyle = "#1c120d";
+          ctx.beginPath();
+          ctx.moveTo(2, -26);
+          ctx.lineTo(12, -25);
+          ctx.lineTo(10, -22);
+          ctx.lineTo(3, -22.5);
+          ctx.closePath();
+          ctx.fill();
+          ctx.fillStyle = "#f2eedf";
+          ctx.fillRect(4, -26, 2, 2);
+          ctx.fillRect(7.5, -25.5, 2, 2);
+        }
+
+        // Scrawny arm & jagged scavenged shiv/dagger
+        let armAngle = 0.25;
+        if (o.windupTimer > 0) {
+          const wt = 1 - o.windupTimer / GRETCHIN_WINDUP;
+          armAngle = -1.6 - wt * 0.35;
+        } else if (o.attackSwingTimer > 0) {
+          armAngle = 0.9;
+        }
+
+        ctx.save();
+        ctx.translate(4, -21);
+        ctx.rotate(armAngle);
+        ctx.fillStyle = skin;
+        drawRoundedRect(ctx, 0, -2.5, 10, 5, 2);
+        ctx.fill();
+        // Shiv handle
+        ctx.fillStyle = flash ? "#fff" : "#3b2314";
+        ctx.fillRect(8, -2, 6, 4);
+        // Jagged makeshift scrap blade
+        ctx.fillStyle = flash ? "#fff" : "#8e8882";
+        ctx.beginPath();
+        ctx.moveTo(13, -3.5);
+        ctx.lineTo(25, 0);
+        ctx.lineTo(19, 2.5);
+        ctx.lineTo(13, 2.5);
+        ctx.closePath();
+        ctx.fill();
+        ctx.strokeStyle = flash ? "#fff" : "#2e2a28";
+        ctx.lineWidth = 1;
+        ctx.stroke();
+        ctx.restore();
+
+        // Telegraph glint during rapid wind-up
+        if (!o.dying && o.windupTimer > 0 && o.windupTimer < 0.12) {
+          ctx.fillStyle = "rgba(255, 95, 40, 0.8)";
+          ctx.beginPath();
+          ctx.arc(8, -42, 3, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        ctx.restore();
+      }
+
+      // TODO: replace with sprite images
+      function drawBigOrk(ctx, o) {
+        if (o.gibbed) return;
+        const cx = o.x + o.w * 0.5;
+        const bottomY = o.y + o.h;
+        const evapT = o.evaporating ? Math.min(1, o.deathTimer / EVAPORATE_DURATION) : 0;
+        const flash = o.hitFlash > 0 || (o.evaporating && evapT < 0.35);
+
+        let alpha = 1;
+        let deathRot = 0;
+        if (o.dying) {
+          if (o.evaporating) {
+            alpha = Math.max(0, 1 - evapT);
+            deathRot = 0;
+          } else {
+            const t = Math.min(1, o.deathTimer / ORK_DEATH_TIME);
+            alpha = 1 - t;
+            deathRot = o.fallDir * t * (Math.PI * 0.48);
+          }
+        }
+
+        // Ground shadow
+        ctx.save();
+        ctx.fillStyle = `rgba(0,0,0,${0.48 * alpha})`;
+        ctx.beginPath();
+        ctx.ellipse(cx, GROUND_Y + 3, 34 * o.scale, 7, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        ctx.translate(cx, bottomY);
+        ctx.rotate(deathRot);
+        ctx.scale(o.facing * o.scale, o.scale);
+        if (o.evaporating) {
+          ctx.scale(1 - evapT * 0.28, 1 + evapT * 0.18);
+          ctx.fillStyle = `rgba(255, 130, 30, ${0.55 * (1 - evapT)})`;
+          ctx.beginPath();
+          ctx.ellipse(0, -46, 42, 54, 0, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        const stride = !o.dying && o.onGround && o.aimTimer <= 0 ? Math.sin(o.walkDist * 0.12) * 6 : 0;
+
+        const skin = flash ? "#fff" : o.palette.skin;
+        const skinDark = flash ? "#fff" : o.palette.dark;
+        const steel = flash ? "#fff" : "#5e6369";
+        const steelDark = flash ? "#fff" : "#32363b";
+        const rivet = "#9da3a8";
+
+        // Twin exhaust pipes behind torso
+        ctx.fillStyle = steelDark;
+        ctx.fillRect(-26, -86, 8, 34);
+        ctx.fillRect(-17, -92, 8, 38);
+        ctx.fillStyle = steel;
+        ctx.fillRect(-27, -88, 10, 4);
+        ctx.fillRect(-18, -94, 10, 4);
+
+        // Heavy armored legs
+        ctx.fillStyle = flash ? "#fff" : "#2f3338";
+        drawRoundedRect(ctx, -22 - stride * 0.65, -30, 17, 30, 4);
+        ctx.fill();
+        drawRoundedRect(ctx, 4 + stride * 0.65, -30, 17, 30, 4);
+        ctx.fill();
+        if (!flash) {
+          ctx.fillStyle = steel;
+          ctx.fillRect(-21 - stride * 0.65, -22, 15, 10);
+          ctx.fillRect(5 + stride * 0.65, -22, 15, 10);
+        }
+
+        // Bulky hunched torso
+        ctx.fillStyle = skin;
+        drawRoundedRect(ctx, -28, -72, 56, 46, 10);
+        ctx.fill();
+
+        // Riveted steel chest armor plate
+        ctx.fillStyle = steel;
+        drawRoundedRect(ctx, -25, -68, 50, 32, 5);
+        ctx.fill();
+        ctx.strokeStyle = steelDark;
+        ctx.lineWidth = 2;
+        ctx.stroke();
+
+        if (!flash) {
+          // Cross braces & rivets
+          ctx.fillStyle = "#3f4348";
+          ctx.fillRect(-25, -52, 50, 6);
+          ctx.fillStyle = rivet;
+          for (const rx of [-20, -10, 0, 10, 20]) {
+            ctx.beginPath();
+            ctx.arc(rx, -64, 1.8, 0, Math.PI * 2);
+            ctx.arc(rx, -40, 1.8, 0, Math.PI * 2);
+            ctx.fill();
+          }
+          // Heavy belt buckle
+          ctx.fillStyle = "#4d3522";
+          ctx.fillRect(-25, -36, 50, 9);
+          ctx.fillStyle = "#c48a28";
+          ctx.fillRect(-7, -37, 14, 11);
+
+          // Huge bolted shoulder pad
+          ctx.fillStyle = steel;
+          ctx.beginPath();
+          ctx.arc(-20, -64, 14, Math.PI * 0.6, Math.PI * 2.1);
+          ctx.fill();
+          ctx.strokeStyle = steelDark;
+          ctx.lineWidth = 2;
+          ctx.stroke();
+        }
+
+        // Chunky shoota gun arm (rear arm pointing forward)
+        ctx.save();
+        ctx.translate(10, -50);
+        // Gun barrel + body
+        ctx.fillStyle = flash ? "#fff" : "#2d3033";
+        ctx.fillRect(0, -6, 36, 13);
+        ctx.fillStyle = flash ? "#fff" : "#4b5057";
+        ctx.fillRect(6, -9, 20, 4);
+        // Ammo drum
+        ctx.fillStyle = flash ? "#fff" : "#6e5628";
+        ctx.beginPath();
+        ctx.arc(14, 9, 7, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = "#222";
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+        // Muzzle tip
+        ctx.fillStyle = "#17181a";
+        ctx.fillRect(34, -5, 5, 11);
+
+        // Glowing orange muzzle telegraph while aiming
+        if (!o.dying && o.aimTimer > 0) {
+          const pulse = 0.55 + Math.sin(o.aimTimer * 30) * 0.4;
+          ctx.fillStyle = `rgba(255, 150, 25, ${pulse})`;
+          ctx.beginPath();
+          ctx.arc(41, 0, 8, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = "rgba(255, 245, 180, 0.9)";
+          ctx.beginPath();
+          ctx.arc(41, 0, 4, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.restore();
+
+        // Head with metal jaw plate & bionic red eye
+        ctx.fillStyle = skin;
+        drawRoundedRect(ctx, -6, -88, 30, 27, 7);
+        ctx.fill();
+        ctx.strokeStyle = skinDark;
+        ctx.lineWidth = 2;
+        ctx.stroke();
+
+        if (!flash) {
+          // Iron skull helmet rim
+          ctx.fillStyle = steel;
+          ctx.beginPath();
+          ctx.arc(9, -81, 15, Math.PI, 0);
+          ctx.fill();
+
+          // Left organic red eye
+          ctx.fillStyle = "#ff261f";
+          ctx.fillRect(5, -78, 6, 4);
+
+          // Glowing red bionic eye implant
+          ctx.fillStyle = steelDark;
+          ctx.beginPath();
+          ctx.arc(18, -76, 5.5, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = "#ff3b1f";
+          ctx.beginPath();
+          ctx.arc(18, -76, 3.2, 0, Math.PI * 2);
+          ctx.fill();
+
+          // Metal lower jaw plate + tusks
+          ctx.fillStyle = steel;
+          drawRoundedRect(ctx, 2, -68, 22, 11, 3);
+          ctx.fill();
+          ctx.strokeStyle = steelDark;
+          ctx.lineWidth = 1.5;
+          ctx.stroke();
+          ctx.fillStyle = "#f2eedf";
+          ctx.beginPath();
+          ctx.moveTo(8, -68);
+          ctx.lineTo(11, -74);
+          ctx.lineTo(14, -68);
+          ctx.moveTo(16, -68);
+          ctx.lineTo(19, -74);
+          ctx.lineTo(22, -68);
+          ctx.fill();
+        }
+
+        // Front mechanical Power Claw arm
+        let clawAngle = 0.25;
+        if (o.windupTimer > 0) {
+          const wt = 1 - o.windupTimer / BIG_ORK_WINDUP;
+          clawAngle = -1.75 - wt * 0.4;
+        } else if (o.attackSwingTimer > 0) {
+          clawAngle = 1.05;
+        }
+
+        ctx.save();
+        ctx.translate(-2, -58);
+        ctx.rotate(clawAngle);
+
+        // Armored piston arm
+        ctx.fillStyle = skin;
+        drawRoundedRect(ctx, 0, -7, 20, 14, 4);
+        ctx.fill();
+        ctx.fillStyle = steel;
+        ctx.fillRect(14, -10, 14, 20);
+        // Hydraulic cable
+        if (!flash) {
+          ctx.strokeStyle = "#b88d2c";
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.moveTo(2, -8);
+          ctx.lineTo(16, -8);
+          ctx.stroke();
+        }
+        // Pincer prongs (mechanical blades)
+        ctx.fillStyle = flash ? "#fff" : "#8e949c";
+        ctx.beginPath();
+        ctx.moveTo(28, -11);
+        ctx.lineTo(50, -14);
+        ctx.lineTo(44, -4);
+        ctx.lineTo(28, -3);
+        ctx.closePath();
+        ctx.fill();
+
+        ctx.beginPath();
+        ctx.moveTo(28, 3);
+        ctx.lineTo(48, 4);
+        ctx.lineTo(44, 13);
+        ctx.lineTo(28, 10);
+        ctx.closePath();
+        ctx.fill();
+
+        ctx.strokeStyle = steelDark;
+        ctx.lineWidth = 1.5;
+        ctx.strokeRect(14, -10, 14, 20);
+        ctx.restore();
+
+        // Telegraph flash ring during melee wind-up
+        if (!o.dying && o.windupTimer > 0 && o.windupTimer < 0.22) {
+          ctx.fillStyle = "rgba(255, 80, 40, 0.85)";
+          ctx.beginPath();
+          ctx.arc(14, -92, 6, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        // HP bar above damaged Big Ork
+        if (!o.dying && o.hp < o.maxHp) {
+          ctx.scale(o.facing, 1); // keep bar unflipped
+          const bw = 50;
+          const bh = 6;
+          const ratio = Math.max(0, o.hp / o.maxHp);
+          ctx.fillStyle = "rgba(0,0,0,0.75)";
+          ctx.fillRect(-bw * 0.5, -104, bw, bh);
+          ctx.fillStyle = "#e63225";
+          ctx.fillRect(-bw * 0.5 + 1, -103, (bw - 2) * ratio, bh - 2);
+        }
+
+        ctx.restore();
+      }
+
+      // TODO: replace with sprite images
+      function drawTank(ctx, o) {
+        if (o.gibbed) return;
+        const cx = o.x + o.w * 0.5;
+        const bottomY = o.y + o.h;
+        const evapT = o.evaporating ? Math.min(1, o.deathTimer / EVAPORATE_DURATION) : 0;
+        const flash = o.hitFlash > 0 || (o.evaporating && evapT < 0.35);
+
+        let alpha = 1;
+        let deathRot = 0;
+        if (o.dying) {
+          if (o.evaporating) {
+            alpha = Math.max(0, 1 - evapT);
+            deathRot = 0;
+          } else {
+            const t = Math.min(1, o.deathTimer / ORK_DEATH_TIME);
+            alpha = 1 - t;
+            deathRot = o.fallDir * t * 0.12;
+          }
+        }
+
+        // Ground shadow
+        ctx.save();
+        ctx.fillStyle = `rgba(0,0,0,${0.52 * alpha})`;
+        ctx.beginPath();
+        ctx.ellipse(cx, GROUND_Y + 3, 58 * o.scale, 8, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        ctx.translate(cx, bottomY);
+        ctx.rotate(deathRot);
+        ctx.scale(o.facing * o.scale, o.scale);
+        if (o.evaporating) {
+          ctx.scale(1 - evapT * 0.25, 1 + evapT * 0.15);
+          ctx.fillStyle = `rgba(255, 130, 30, ${0.55 * (1 - evapT)})`;
+          ctx.beginPath();
+          ctx.ellipse(0, -34, 66, 44, 0, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        const hull = flash ? "#fff" : "#3c4730";
+        const steel = flash ? "#fff" : "#52585e";
+        const steelDark = flash ? "#fff" : "#262a2e";
+        const recoilShift = o.recoilTimer > 0 ? 6 : 0;
+
+        // Rear vertical exhaust pipe
+        ctx.fillStyle = steelDark;
+        ctx.fillRect(-44, -64, 9, 34);
+        ctx.fillStyle = steel;
+        ctx.fillRect(-46, -66, 13, 5);
+
+        // Heavy armored hull
+        ctx.fillStyle = hull;
+        drawRoundedRect(ctx, -50, -48, 102, 28, 5);
+        ctx.fill();
+        ctx.strokeStyle = steelDark;
+        ctx.lineWidth = 2;
+        ctx.stroke();
+
+        // Sloped front prow with Ork teeth & hazard trim
+        ctx.fillStyle = steel;
+        ctx.beginPath();
+        ctx.moveTo(42, -48);
+        ctx.lineTo(56, -30);
+        ctx.lineTo(52, -20);
+        ctx.lineTo(42, -20);
+        ctx.closePath();
+        ctx.fill();
+        ctx.strokeStyle = steelDark;
+        ctx.lineWidth = 1.8;
+        ctx.stroke();
+
+        if (!flash) {
+          // Painted hazard stripe / steel rivets along hull
+          ctx.fillStyle = "#e0b32f";
+          ctx.fillRect(-46, -31, 86, 4);
+          ctx.fillStyle = "#222";
+          for (let hx = -44; hx < 38; hx += 12) {
+            ctx.fillRect(hx, -31, 5, 4);
+          }
+          // Jagged Ork teeth on prow
+          ctx.fillStyle = "#f2eedf";
+          for (let ty = -42; ty <= -26; ty += 8) {
+            ctx.beginPath();
+            ctx.moveTo(48, ty);
+            ctx.lineTo(53, ty + 4);
+            ctx.lineTo(48, ty + 7);
+            ctx.closePath();
+            ctx.fill();
+          }
+          // Hull rivets
+          ctx.fillStyle = "#9da3a8";
+          for (const rx of [-40, -24, -8, 8, 24, 36]) {
+            ctx.beginPath();
+            ctx.arc(rx, -43, 1.8, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        }
+
+        // Top armored turret cupola
+        ctx.fillStyle = flash ? "#fff" : "#48523c";
+        drawRoundedRect(ctx, -28, -68, 52, 24, 6);
+        ctx.fill();
+        ctx.strokeStyle = steelDark;
+        ctx.lineWidth = 2;
+        ctx.stroke();
+
+        // Turret viewport & red Ork optics
+        if (!flash) {
+          ctx.fillStyle = steelDark;
+          ctx.fillRect(8, -62, 12, 6);
+          ctx.fillStyle = "#ff3b1f";
+          ctx.fillRect(10, -60, 8, 3);
+        }
+
+        // Long heavy cannon barrel pointing forward (recoils when fired)
+        const barrelX = 20 - recoilShift;
+        ctx.fillStyle = flash ? "#fff" : "#33373b";
+        ctx.fillRect(barrelX, -48, 42, 11);
+        ctx.fillStyle = flash ? "#fff" : "#5a6066";
+        ctx.fillRect(barrelX, -48, 34, 4);
+        ctx.fillStyle = steelDark;
+        ctx.fillRect(barrelX + 36, -50, 8, 15); // muzzle brake
+        ctx.strokeStyle = "#17181a";
+        ctx.lineWidth = 1.5;
+        ctx.strokeRect(barrelX, -48, 42, 11);
+
+        // Pulsing orange/yellow muzzle charge glow while aiming
+        if (!o.dying && o.aimTimer > 0) {
+          const pulse = 0.6 + Math.sin(o.aimTimer * 32) * 0.35;
+          ctx.fillStyle = `rgba(255, 130, 20, ${pulse})`;
+          ctx.beginPath();
+          ctx.arc(barrelX + 46, -42.5, 11, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = "rgba(255, 245, 180, 0.95)";
+          ctx.beginPath();
+          ctx.arc(barrelX + 46, -42.5, 5.5, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        // Caterpillar tread track base
+        ctx.fillStyle = flash ? "#fff" : "#1f2123";
+        drawRoundedRect(ctx, -52, -22, 104, 22, 10);
+        ctx.fill();
+        ctx.strokeStyle = "#3f4347";
+        ctx.lineWidth = 2;
+        ctx.stroke();
+
+        // 5 rotating road wheels
+        const wheelAngle = o.walkDist * 0.08;
+        for (const wx of [-38, -19, 0, 19, 38]) {
+          ctx.save();
+          ctx.translate(wx, -11);
+          ctx.rotate(wheelAngle);
+          ctx.fillStyle = flash ? "#fff" : "#4f5459";
+          ctx.beginPath();
+          ctx.arc(0, 0, 7.5, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.strokeStyle = "#1e2022";
+          ctx.lineWidth = 1.5;
+          ctx.stroke();
+          if (!flash) {
+            // Spokes
+            ctx.beginPath();
+            ctx.moveTo(-6, 0);
+            ctx.lineTo(6, 0);
+            ctx.moveTo(0, -6);
+            ctx.lineTo(0, 6);
+            ctx.stroke();
+            ctx.fillStyle = "#8a9096";
+            ctx.beginPath();
+            ctx.arc(0, 0, 2.2, 0, Math.PI * 2);
+            ctx.fill();
+          }
+          ctx.restore();
+        }
+
+        // Wide HP bar above turret when damaged
+        if (!o.dying && o.hp < o.maxHp) {
+          ctx.scale(o.facing, 1); // keep bar unflipped
+          const bw = 68;
+          const bh = 6;
+          const ratio = Math.max(0, o.hp / o.maxHp);
+          ctx.fillStyle = "rgba(0,0,0,0.78)";
+          ctx.fillRect(-bw * 0.5, -80, bw, bh);
+          ctx.fillStyle = "#e63225";
+          ctx.fillRect(-bw * 0.5 + 1, -79, (bw - 2) * ratio, bh - 2);
+        }
+
+        ctx.restore();
+      }
+
+      function drawItems() {
+        for (const item of items) {
+          if (item.life < 3.0 && Math.floor(item.life * 8) % 2 === 0) continue;
+          const bob = item.onGround ? Math.sin(item.bobTimer * 4) * 4 : 0;
+          const cx = item.x + item.w * 0.5;
+          const cy = item.y + item.h * 0.5 + bob;
+
+          // Subtle ground shadow
+          if (item.y + item.h > GROUND_Y - 180) {
+            ctx.save();
+            ctx.fillStyle = "rgba(0,0,0,0.35)";
+            ctx.beginPath();
+            ctx.ellipse(cx, GROUND_Y + 2, 13, 3.5, 0, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.restore();
+          }
+
+          ctx.save();
+          ctx.translate(cx, cy);
+
+          if (item.kind === "medkit") {
+            // Soft glow
+            ctx.fillStyle = "rgba(255, 255, 255, 0.22)";
+            ctx.beginPath();
+            ctx.arc(0, 0, 20, 0, Math.PI * 2);
+            ctx.fill();
+
+            // White rounded square with dark border
+            ctx.fillStyle = "#ffffff";
+            drawRoundedRect(ctx, -14, -14, 28, 28, 3);
+            ctx.fill();
+            ctx.strokeStyle = "#333333";
+            ctx.lineWidth = 2;
+            ctx.stroke();
+
+            // Bold red cross centered
+            ctx.fillStyle = "#d91e1e";
+            ctx.fillRect(-3, -9, 6, 18);
+            ctx.fillRect(-9, -3, 18, 6);
+          } else if (item.kind === "bigMedkit") {
+            // Warm glow
+            ctx.fillStyle = "rgba(255, 235, 160, 0.28)";
+            ctx.beginPath();
+            ctx.arc(0, 0, 27, 0, Math.PI * 2);
+            ctx.fill();
+
+            // Larger 36x36 white square with gold trim border
+            ctx.fillStyle = "#ffffff";
+            drawRoundedRect(ctx, -18, -18, 36, 36, 4);
+            ctx.fill();
+            ctx.strokeStyle = "#d4a637";
+            ctx.lineWidth = 3;
+            ctx.stroke();
+            ctx.strokeStyle = "#333333";
+            ctx.lineWidth = 1.2;
+            ctx.strokeRect(-15, -15, 30, 30);
+
+            // Thick red cross (8x24 & 24x8)
+            ctx.fillStyle = "#d91e1e";
+            ctx.fillRect(-4, -12, 8, 24);
+            ctx.fillRect(-12, -4, 24, 8);
+          } else if (item.kind === "bolter") {
+            // Warm amber glow
+            ctx.fillStyle = "rgba(255, 205, 70, 0.26)";
+            ctx.beginPath();
+            ctx.arc(0, 0, 22, 0, Math.PI * 2);
+            ctx.fill();
+
+            // Dark gunmetal/red Bolter silhouette with magazine & gold trim
+            ctx.fillStyle = "#2b2f33";
+            drawRoundedRect(ctx, -14, -7, 26, 12, 2);
+            ctx.fill();
+            ctx.fillStyle = "#a31c1c";
+            ctx.fillRect(-11, -5, 15, 6);
+            ctx.fillStyle = "#d4a637";
+            ctx.fillRect(-6, -4, 6, 3);
+            ctx.fillStyle = "#1c1e20";
+            ctx.fillRect(-4, 5, 6, 9); // magazine
+            ctx.fillRect(12, -4, 6, 6); // muzzle
+          } else if (item.kind === "melta") {
+            // Orange thermal glow
+            ctx.fillStyle = "rgba(255, 120, 30, 0.3)";
+            ctx.beginPath();
+            ctx.arc(0, 0, 23, 0, Math.PI * 2);
+            ctx.fill();
+
+            // Heavy Melta Gun silhouette
+            ctx.fillStyle = "#363330";
+            drawRoundedRect(ctx, -15, -8, 20, 13, 2);
+            ctx.fill();
+            // Fuel canister
+            ctx.fillStyle = "#b87a2c";
+            ctx.fillRect(-8, 4, 10, 8);
+            // Glowing orange ribbed barrel
+            ctx.fillStyle = "#ff6a1a";
+            ctx.fillRect(3, -6, 14, 9);
+            ctx.fillStyle = "#242220";
+            ctx.fillRect(6, -7, 2.5, 11);
+            ctx.fillRect(11, -7, 2.5, 11);
+          } else if (item.kind === "tank") {
+            // Crimson/gold glow
+            ctx.fillStyle = "rgba(255, 90, 50, 0.28)";
+            ctx.beginPath();
+            ctx.arc(0, 0, 24, 0, Math.PI * 2);
+            ctx.fill();
+
+            // Miniature Blood Angel tank silhouette
+            ctx.fillStyle = "#1f1d1d";
+            drawRoundedRect(ctx, -15, 2, 30, 9, 4);
+            ctx.fill();
+            ctx.fillStyle = "#c41e1e";
+            drawRoundedRect(ctx, -13, -6, 26, 9, 2);
+            ctx.fill();
+            drawRoundedRect(ctx, -7, -12, 13, 7, 2);
+            ctx.fill();
+            ctx.strokeStyle = "#e3b642";
+            ctx.lineWidth = 1.5;
+            ctx.strokeRect(-13, -6, 26, 9);
+            // Angled cannon barrel
+            ctx.save();
+            ctx.translate(4, -9);
+            ctx.rotate(-0.35);
+            ctx.fillStyle = "#2e2e30";
+            ctx.fillRect(0, -2, 14, 4);
+            ctx.fillStyle = "#e3b642";
+            ctx.fillRect(11, -3, 3, 6);
+            ctx.restore();
+          } else {
+            // Soft cyan glow
+            ctx.fillStyle = "rgba(92, 230, 255, 0.28)";
+            ctx.beginPath();
+            ctx.arc(0, 0, 22, 0, Math.PI * 2);
+            ctx.fill();
+
+            // Heraldic shield shape (28x30)
+            const grad = ctx.createLinearGradient(0, -15, 0, 15);
+            grad.addColorStop(0, "#7ef4ff");
+            grad.addColorStop(1, "#1488cc");
+            ctx.fillStyle = grad;
+            ctx.beginPath();
+            ctx.moveTo(0, -15);
+            ctx.lineTo(14, -10);
+            ctx.lineTo(12, 3);
+            ctx.quadraticCurveTo(8, 12, 0, 15);
+            ctx.quadraticCurveTo(-8, 12, -12, 3);
+            ctx.lineTo(-14, -10);
+            ctx.closePath();
+            ctx.fill();
+            ctx.strokeStyle = "#ffd24d";
+            ctx.lineWidth = 2.5;
+            ctx.stroke();
+
+            // White center cross/star highlight
+            ctx.fillStyle = "rgba(255, 255, 255, 0.9)";
+            ctx.fillRect(-2, -8, 4, 15);
+            ctx.fillRect(-7, -3, 14, 4);
+          }
+
+          ctx.restore();
+        }
+      }
+
+      function drawTrapdoors() {
+        const openEnd = TRAPDOOR_WARN_TIME + TRAPDOOR_OPEN_TIME;
+        const holdEnd = openEnd + TRAPDOOR_HOLD_TIME;
+        const closeEnd = holdEnd + TRAPDOOR_CLOSE_TIME;
+
+        for (const td of trapdoors) {
+          let alpha = 1;
+          if (td.t < 0.15) {
+            alpha = td.t / 0.15;
+          } else if (td.t > closeEnd) {
+            alpha = Math.max(0, 1 - (td.t - closeEnd) / TRAPDOOR_FADE_TIME);
+          }
+
+          let openAmt = 0;
+          if (td.t >= TRAPDOOR_WARN_TIME && td.t < openEnd) {
+            openAmt = (td.t - TRAPDOOR_WARN_TIME) / TRAPDOOR_OPEN_TIME;
+          } else if (td.t >= openEnd && td.t < holdEnd) {
+            openAmt = 1;
+          } else if (td.t >= holdEnd && td.t < closeEnd) {
+            openAmt = 1 - (td.t - holdEnd) / TRAPDOOR_CLOSE_TIME;
+          }
+
+          ctx.save();
+          ctx.globalAlpha = alpha;
+
+          // Dark iron frame with yellow/black hazard stripes on top edge
+          ctx.fillStyle = "#26211d";
+          ctx.fillRect(td.x - 3, GROUND_Y, td.w + 6, 8);
+          ctx.save();
+          ctx.beginPath();
+          ctx.rect(td.x - 3, GROUND_Y, td.w + 6, 3);
+          ctx.clip();
+          ctx.fillStyle = "#e0b32f";
+          for (let sx = td.x - 8; sx < td.x + td.w + 10; sx += 12) {
+            ctx.beginPath();
+            ctx.moveTo(sx, GROUND_Y + 3);
+            ctx.lineTo(sx + 4, GROUND_Y);
+            ctx.lineTo(sx + 9, GROUND_Y);
+            ctx.lineTo(sx + 5, GROUND_Y + 3);
+            ctx.closePath();
+            ctx.fill();
+          }
+          ctx.restore();
+
+          // Pit & faint inner glow while open (drawn on top of frame)
+          if (openAmt > 0) {
+            ctx.fillStyle = "#080404";
+            ctx.fillRect(td.x, GROUND_Y, td.w, 10);
+            const pitGlow = ctx.createLinearGradient(0, GROUND_Y, 0, GROUND_Y + 10);
+            pitGlow.addColorStop(0, "rgba(255, 110, 20, 0.4)");
+            pitGlow.addColorStop(1, "rgba(0, 0, 0, 0)");
+            ctx.fillStyle = pitGlow;
+            ctx.fillRect(td.x, GROUND_Y, td.w, 10);
+          }
+
+          // Two rusted-iron swinging panels
+          const panelLen = td.w * 0.5;
+          const panelThick = 6;
+          const angle = openAmt * 1.9;
+
+          const drawPanel = (hingeX, mirror) => {
+            ctx.save();
+            ctx.translate(hingeX, GROUND_Y);
+            if (mirror) ctx.scale(-1, 1);
+            ctx.rotate(-angle);
+
+            ctx.fillStyle = "#5a4a3a";
+            ctx.fillRect(0, -1, panelLen, panelThick);
+            ctx.strokeStyle = "#2b221a";
+            ctx.lineWidth = 1.5;
+            ctx.strokeRect(0, -1, panelLen, panelThick);
+
+            // Rivet dots
+            ctx.fillStyle = "#968573";
+            ctx.beginPath();
+            ctx.arc(panelLen * 0.25, 2, 1.3, 0, Math.PI * 2);
+            ctx.arc(panelLen * 0.78, 2, 1.3, 0, Math.PI * 2);
+            ctx.fill();
+
+            ctx.restore();
+          };
+
+          drawPanel(td.x, false);
+          drawPanel(td.x + td.w, true);
+
+          // Glowing orange warning seam along GROUND_Y + 1 during warn phase
+          if (td.t < TRAPDOOR_WARN_TIME) {
+            const pulse = 0.55 + Math.sin(td.t * 28) * 0.4;
+            ctx.strokeStyle = `rgba(255, 130, 30, ${pulse})`;
+            ctx.lineWidth = 2.5;
+            ctx.beginPath();
+            ctx.moveTo(td.x, GROUND_Y + 1);
+            ctx.lineTo(td.x + td.w, GROUND_Y + 1);
+            ctx.stroke();
+
+            // Vertical center seam
+            ctx.beginPath();
+            ctx.moveTo(td.x + panelLen, GROUND_Y - 1);
+            ctx.lineTo(td.x + panelLen, GROUND_Y + 5);
+            ctx.stroke();
+          }
+
+          ctx.restore();
+        }
+      }
+
+      function drawGibs() {
+        for (const g of gibs) {
+          const alpha = g.life < 0.6 ? Math.max(0, g.life / 0.6) : 1;
+          ctx.save();
+          ctx.globalAlpha = alpha;
+          ctx.translate(g.x, g.y);
+          ctx.rotate(g.rot);
+
+          ctx.fillStyle = g.color;
+          drawRoundedRect(ctx, -g.w * 0.5, -g.h * 0.5, g.w, g.h, 3);
+          ctx.fill();
+          ctx.strokeStyle = "rgba(0,0,0,0.4)";
+          ctx.lineWidth = 1.2;
+          ctx.stroke();
+
+          if (g.detail === "head" || g.detail === "bigHead") {
+            ctx.fillStyle = "#ff261f";
+            ctx.fillRect(g.w * 0.1, -g.h * 0.2, 4, 3);
+            ctx.fillStyle = "#f2eedf";
+            ctx.fillRect(g.w * 0.15, g.h * 0.15, 3, 4);
+            ctx.fillRect(-g.w * 0.05, g.h * 0.15, 3, 4);
+          } else if (g.detail === "plate") {
+            ctx.fillStyle = "#9da3a8";
+            ctx.fillRect(-g.w * 0.35, -g.h * 0.3, 2.5, 2.5);
+            ctx.fillRect(g.w * 0.2, g.h * 0.1, 2.5, 2.5);
+          } else if (g.detail === "claw") {
+            ctx.fillStyle = "#8e949c";
+            ctx.fillRect(g.w * 0.3, -g.h * 0.45, 7, 4);
+            ctx.fillRect(g.w * 0.3, g.h * 0.15, 7, 4);
+          } else if (g.detail === "gun") {
+            ctx.fillStyle = "#6e5628";
+            ctx.beginPath();
+            ctx.arc(0, g.h * 0.5, 4, 0, Math.PI * 2);
+            ctx.fill();
+          } else if (g.detail === "wheel") {
+            ctx.fillStyle = "#5a6066";
+            ctx.beginPath();
+            ctx.arc(0, 0, g.w * 0.48, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.strokeStyle = "#181a1c";
+            ctx.lineWidth = 1.5;
+            ctx.stroke();
+            ctx.fillStyle = "#9da3a8";
+            ctx.beginPath();
+            ctx.arc(0, 0, 2.5, 0, Math.PI * 2);
+            ctx.fill();
+          } else if (g.detail === "cannon") {
+            ctx.fillStyle = "#1e2022";
+            ctx.fillRect(g.w * 0.35, -g.h * 0.6, 6, g.h * 1.2);
+          }
+
+          ctx.restore();
+        }
+      }
+
+      function drawBullets() {
+        for (const b of bullets) {
+          const dir = b.vx >= 0 ? 1 : -1;
+          ctx.save();
+          if (b.kind === "shell") {
+            // Fiery red-orange outer halo
+            ctx.strokeStyle = "rgba(255, 75, 15, 0.78)";
+            ctx.lineWidth = 13;
+            ctx.lineCap = "round";
+            ctx.beginPath();
+            ctx.moveTo(b.x - dir * 13, b.y);
+            ctx.lineTo(b.x + dir * 7, b.y);
+            ctx.stroke();
+
+            // Bright yellow-white core
+            ctx.strokeStyle = "#fff5b8";
+            ctx.lineWidth = 5;
+            ctx.beginPath();
+            ctx.moveTo(b.x - dir * 10, b.y);
+            ctx.lineTo(b.x + dir * 7, b.y);
+            ctx.stroke();
+
+            // Dark metal shell nose
+            ctx.fillStyle = "#2b2d30";
+            ctx.beginPath();
+            ctx.arc(b.x + dir * 8, b.y, 4.5, 0, Math.PI * 2);
+            ctx.fill();
+          } else {
+            // Outer orange glow
+            ctx.strokeStyle = "rgba(255, 140, 20, 0.7)";
+            ctx.lineWidth = 7;
+            ctx.lineCap = "round";
+            ctx.beginPath();
+            ctx.moveTo(b.x - dir * 10, b.y);
+            ctx.lineTo(b.x + dir * 6, b.y);
+            ctx.stroke();
+
+            // Bright yellow-white core
+            ctx.strokeStyle = "#fff5b8";
+            ctx.lineWidth = 3;
+            ctx.beginPath();
+            ctx.moveTo(b.x - dir * 8, b.y);
+            ctx.lineTo(b.x + dir * 6, b.y);
+            ctx.stroke();
+          }
+          ctx.restore();
+        }
+      }
+
+      function drawPlayerProjectiles() {
+        // Arcing tank shells & bolter rounds
+        for (const p of playerProjectiles) {
+          ctx.save();
+          ctx.translate(p.x, p.y);
+          if (p.kind === "tankShell") {
+            ctx.rotate(Math.atan2(p.vy, p.vx));
+            // Glowing fiery tail
+            ctx.strokeStyle = "rgba(255, 110, 20, 0.85)";
+            ctx.lineWidth = 10;
+            ctx.lineCap = "round";
+            ctx.beginPath();
+            ctx.moveTo(-16, 0);
+            ctx.lineTo(4, 0);
+            ctx.stroke();
+            // Crimson-gold artillery shell body
+            ctx.fillStyle = "#d92626";
+            drawRoundedRect(ctx, -9, -5, 18, 10, 4);
+            ctx.fill();
+            ctx.fillStyle = "#ffd95c";
+            ctx.beginPath();
+            ctx.arc(8, 0, 4.5, 0, Math.PI * 2);
+            ctx.fill();
+          } else {
+            const dir = p.vx >= 0 ? 1 : -1;
+            ctx.strokeStyle = "rgba(255, 200, 60, 0.8)";
+            ctx.lineWidth = 7;
+            ctx.lineCap = "round";
+            ctx.beginPath();
+            ctx.moveTo(-dir * 12, 0);
+            ctx.lineTo(dir * 7, 0);
+            ctx.stroke();
+
+            ctx.strokeStyle = "#ffffff";
+            ctx.lineWidth = 3;
+            ctx.beginPath();
+            ctx.moveTo(-dir * 9, 0);
+            ctx.lineTo(dir * 7, 0);
+            ctx.stroke();
+          }
+          ctx.restore();
+        }
+
+        // Instant thermal Melta Gun blast cones
+        for (const mb of meltaBlasts) {
+          const alpha = Math.max(0, mb.life / mb.maxLife);
+          const endX = mb.x + mb.dir * mb.length;
+          ctx.save();
+          // Outer orange thermal cone
+          ctx.fillStyle = `rgba(255, 110, 20, ${alpha * 0.55})`;
+          ctx.beginPath();
+          ctx.moveTo(mb.x, mb.y - 8);
+          ctx.lineTo(endX, mb.y - 52);
+          ctx.lineTo(endX, mb.y + 52);
+          ctx.lineTo(mb.x, mb.y + 8);
+          ctx.closePath();
+          ctx.fill();
+
+          // Bright yellow-orange inner beam
+          ctx.fillStyle = `rgba(255, 215, 70, ${alpha * 0.72})`;
+          ctx.beginPath();
+          ctx.moveTo(mb.x, mb.y - 5);
+          ctx.lineTo(endX, mb.y - 26);
+          ctx.lineTo(endX, mb.y + 26);
+          ctx.lineTo(mb.x, mb.y + 5);
+          ctx.closePath();
+          ctx.fill();
+
+          // White-hot core line
+          ctx.strokeStyle = `rgba(255, 255, 255, ${alpha * 0.95})`;
+          ctx.lineWidth = 10 * alpha + 2;
+          ctx.lineCap = "round";
+          ctx.beginPath();
+          ctx.moveTo(mb.x, mb.y);
+          ctx.lineTo(endX, mb.y);
+          ctx.stroke();
+          ctx.restore();
+        }
+      }
+
+      function drawEffects() {
+        // Shockwaves
+        for (const sw of shockwaves) {
+          const alpha = Math.max(0, sw.life / sw.maxLife);
+          ctx.save();
+          ctx.strokeStyle = `rgba(255, 190, 70, ${alpha * 0.9})`;
+          ctx.lineWidth = 14 * alpha + 2;
+          ctx.beginPath();
+          ctx.arc(sw.x, sw.y, sw.radius, 0, Math.PI * 2);
+          ctx.stroke();
+
+          ctx.strokeStyle = `rgba(255, 80, 20, ${alpha * 0.65})`;
+          ctx.lineWidth = 6 * alpha + 1;
+          ctx.beginPath();
+          ctx.arc(sw.x, sw.y, sw.radius * 0.85, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.restore();
+        }
+
+        // Particles
+        for (const p of particles) {
+          const t = 1 - Math.max(0, p.life / p.maxLife);
+          const size = Math.max(0.5, p.size + (p.endSize - p.size) * t);
+          const alpha = p.alpha * (1 - t);
+          ctx.save();
+          ctx.globalAlpha = alpha;
+          ctx.fillStyle = p.color;
+          if (p.shape === "afterimage") {
+            drawRoundedRect(ctx, p.x - size * 0.8, p.y - size * 1.9, size * 1.6, size * 3.8, 5);
+            ctx.fill();
+          } else {
+            ctx.beginPath();
+            ctx.arc(p.x, p.y, size, 0, Math.PI * 2);
+            ctx.fill();
+          }
+          ctx.restore();
+        }
+
+        // Floating combat callouts (no points!)
+        for (const ft of floatingTexts) {
+          const alpha = Math.max(0, ft.life / ft.maxLife);
+          ctx.save();
+          ctx.globalAlpha = alpha;
+          ctx.font = "bold 20px Impact, 'Arial Black', sans-serif";
+          ctx.textAlign = "center";
+          ctx.fillStyle = "#000";
+          ctx.fillText(ft.text, ft.x + 2, ft.y + 2);
+          ctx.fillStyle = ft.color;
+          ctx.fillText(ft.text, ft.x, ft.y);
+          ctx.restore();
+        }
+      }
+
+      function drawHUD() {
+        // Top-left: Player HP bar (red) + cooldown bars
+        const padX = 20;
+        const padY = 18;
+
+        // HP bar
+        const hpW = 220;
+        const hpH = 22;
+        ctx.fillStyle = "rgba(15, 5, 5, 0.8)";
+        ctx.fillRect(padX, padY, hpW, hpH);
+        const hpRatio = player.hp / player.maxHp;
+        const hpGrad = ctx.createLinearGradient(padX, padY, padX, padY + hpH);
+        hpGrad.addColorStop(0, "#e62e2e");
+        hpGrad.addColorStop(1, "#8c0e0e");
+        ctx.fillStyle = hpGrad;
+        ctx.fillRect(padX + 2, padY + 2, (hpW - 4) * hpRatio, hpH - 4);
+        ctx.strokeStyle = "#d4a637";
+        ctx.lineWidth = 2;
+        ctx.strokeRect(padX, padY, hpW, hpH);
+
+        ctx.font = "bold 13px 'Trebuchet MS', Arial, sans-serif";
+        ctx.fillStyle = "#fff";
+        ctx.textAlign = "left";
+        ctx.fillText(`HP  ${player.hp} / ${player.maxHp}`, padX + 8, padY + 15);
+
+        // Cooldown bar helper
+        const drawCooldownBar = (y, label, remaining, maxCd, colorReady, colorFill) => {
+          const w = 185;
+          const h = 18;
+          const ready = remaining <= 0;
+          const progress = ready ? 1 : 1 - remaining / maxCd;
+
+          ctx.fillStyle = "rgba(15, 5, 5, 0.8)";
+          ctx.fillRect(padX, y, w, h);
+
+          ctx.fillStyle = ready ? colorReady : colorFill;
+          ctx.fillRect(padX + 2, y + 2, (w - 4) * progress, h - 4);
+
+          ctx.strokeStyle = ready ? "#ffd97d" : "#5e4a3d";
+          ctx.lineWidth = 1.5;
+          ctx.strokeRect(padX, y, w, h);
+
+          ctx.font = "bold 11px 'Trebuchet MS', Arial, sans-serif";
+          ctx.fillStyle = ready ? "#fff" : "#d9ccc1";
+          ctx.textAlign = "left";
+          ctx.fillText(label, padX + 7, y + 13);
+
+          ctx.textAlign = "right";
+          ctx.fillText(ready ? "READY" : `${remaining.toFixed(1)}s`, padX + w - 7, y + 13);
+        };
+
+        drawCooldownBar(padY + 30, "SHIFT: DASH", player.dashCooldown, DASH_COOLDOWN, "#c43025", "#5e1c17");
+        drawCooldownBar(padY + 54, "ENTER: INFERNO", player.infernoCooldown, INFERNO_COOLDOWN, "#d9731a", "#5c3412");
+
+        // Stacked active status bars (Shield / Tank / Bolter / Melta)
+        let statusY = padY + 78;
+        const drawStatusBar = (label, valueText, ratio, bgColor, fillColor, borderColor) => {
+          const sw = 185;
+          const sh = 18;
+          ctx.fillStyle = bgColor;
+          ctx.fillRect(padX, statusY, sw, sh);
+          ctx.fillStyle = fillColor;
+          ctx.fillRect(padX + 2, statusY + 2, (sw - 4) * Math.max(0, Math.min(1, ratio)), sh - 4);
+          ctx.strokeStyle = borderColor;
+          ctx.lineWidth = 1.5;
+          ctx.strokeRect(padX, statusY, sw, sh);
+
+          ctx.font = "bold 11px 'Trebuchet MS', Arial, sans-serif";
+          ctx.fillStyle = "#fff";
+          ctx.textAlign = "left";
+          ctx.fillText(label, padX + 7, statusY + 13);
+          ctx.textAlign = "right";
+          ctx.fillText(valueText, padX + sw - 7, statusY + 13);
+          statusY += 24;
+        };
+
+        if (player.shieldTimer > 0) {
+          drawStatusBar(
+            "SHIELD",
+            "",
+            player.shieldTimer / SHIELD_DURATION,
+            "rgba(10, 20, 28, 0.85)",
+            "#1b9cd1",
+            "#7ef4ff"
+          );
+        }
+        if (player.tankTimer > 0) {
+          drawStatusBar(
+            "TANK",
+            "",
+            player.tankTimer / PLAYER_TANK_DURATION,
+            "rgba(28, 8, 8, 0.85)",
+            "#c41e1e",
+            "#ffd24d"
+          );
+        }
+        if (player.weapon === "bolter") {
+          drawStatusBar(
+            "BOLTER",
+            "",
+            player.weaponAmmo / BOLTER_AMMO,
+            "rgba(28, 20, 8, 0.85)",
+            "#d49820",
+            "#ffe066"
+          );
+        } else if (player.weapon === "melta") {
+          drawStatusBar(
+            "MELTA",
+            "",
+            player.weaponAmmo / MELTA_AMMO,
+            "rgba(32, 12, 4, 0.85)",
+            "#e85d14",
+            "#ffb347"
+          );
+        }
+
+        // Top-right: Remaining enemy count (no points!)
+        const remainingOrks = Math.max(0, spawner.total - spawner.killed);
+        ctx.save();
+        ctx.textAlign = "right";
+        const boxW = 240;
+        const boxH = 42;
+        ctx.fillStyle = "rgba(15, 5, 5, 0.8)";
+        ctx.fillRect(CANVAS_W - padX - boxW, padY, boxW, boxH);
+        ctx.strokeStyle = "#8a221c";
+        ctx.lineWidth = 2;
+        ctx.strokeRect(CANVAS_W - padX - boxW, padY, boxW, boxH);
+
+        ctx.font = "bold 18px Impact, 'Times New Roman', serif";
+        ctx.fillStyle = "#000";
+        ctx.fillText(`ORKS REMAINING: ${remainingOrks}`, CANVAS_W - padX - 11, padY + 29);
+        ctx.fillStyle = "#ffcf70";
+        ctx.fillText(`ORKS REMAINING: ${remainingOrks}`, CANVAS_W - padX - 13, padY + 27);
+
+        // Level indicator under counter
+        ctx.font = "bold 14px 'Trebuchet MS', Arial, sans-serif";
+        ctx.fillStyle = "#000";
+        ctx.fillText(`LEVEL ${currentLevel + 1} / ${LEVELS.length}`, CANVAS_W - padX - 5, padY + boxH + 19);
+        ctx.fillStyle = "#e3b642";
+        ctx.fillText(`LEVEL ${currentLevel + 1} / ${LEVELS.length}`, CANVAS_W - padX - 6, padY + boxH + 18);
+        ctx.restore();
+
+        // Fading centered level start banner
+        if (levelBannerTimer > 0 && gameState === STATE.PLAYING) {
+          const alpha = Math.min(1, levelBannerTimer / 0.6);
+          ctx.save();
+          ctx.globalAlpha = alpha;
+          ctx.textAlign = "center";
+          ctx.font = "bold 62px Impact, 'Times New Roman', serif";
+          ctx.fillStyle = "#000";
+          ctx.fillText(LEVELS[currentLevel].name, CANVAS_W * 0.5 + 4, 154);
+          ctx.fillStyle = "#ffcf40";
+          ctx.fillText(LEVELS[currentLevel].name, CANVAS_W * 0.5, 150);
+          ctx.restore();
+        }
+
+        // Subtle SFX mute indicator (bottom-left)
+        ctx.save();
+        ctx.textAlign = "left";
+        ctx.font = "bold 12px 'Trebuchet MS', Arial, sans-serif";
+        ctx.fillStyle = "rgba(0, 0, 0, 0.55)";
+        ctx.fillRect(padX, CANVAS_H - 30, 108, 20);
+        ctx.fillStyle = SFX.muted ? "#ff7777" : "#d9c8b8";
+        ctx.fillText(SFX.muted ? "[M] SFX: OFF" : "[M] SFX: ON", padX + 8, CANVAS_H - 16);
+        ctx.restore();
+      }
+
+      // ============================================================
+      // SCREENS (TITLE / VICTORY / DEFEAT)
+      // ============================================================
+      // Pre-seeded drifting embers for the title screen
+      const titleEmbers = (() => {
+        const rng = createRng(99041);
+        const list = [];
+        const colors = ["#ff5522", "#ff9933", "#ffd24d", "#cc2211"];
+        for (let i = 0; i < 38; i++) {
+          list.push({
+            x: rng() * CANVAS_W,
+            y: rng() * CANVAS_H,
+            speed: 22 + rng() * 48,
+            size: 1.5 + rng() * 2.8,
+            drift: 8 + rng() * 20,
+            phase: rng() * Math.PI * 2,
+            color: colors[i % colors.length],
+            alpha: 0.35 + rng() * 0.5
+          });
+        }
+        return list;
+      })();
+
+      function drawTitleScreen() {
+        const cx = CANVAS_W * 0.5;
+
+        // Deep obsidian-crimson atmospheric backdrop
+        const bg = ctx.createLinearGradient(0, 0, 0, CANVAS_H);
+        bg.addColorStop(0, "#0a0203");
+        bg.addColorStop(0.45, "#240608");
+        bg.addColorStop(0.8, "#38090a");
+        bg.addColorStop(1, "#090102");
+        ctx.fillStyle = bg;
+        ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
+
+        // Faint gothic cathedral arch & pillars silhouette behind title
+        ctx.save();
+        ctx.fillStyle = "rgba(10, 2, 3, 0.58)";
+        for (const px of [95, 215, 745, 865]) {
+          ctx.fillRect(px - 18, 40, 36, CANVAS_H - 80);
+          ctx.fillRect(px - 24, 40, 48, 18);
+          ctx.fillRect(px - 24, CANVAS_H - 58, 48, 18);
+        }
+        ctx.strokeStyle = "rgba(90, 18, 18, 0.4)";
+        ctx.lineWidth = 10;
+        ctx.beginPath();
+        ctx.arc(cx, 250, 240, Math.PI, 0);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(cx, 250, 295, Math.PI, 0);
+        ctx.stroke();
+        ctx.restore();
+
+        // Warm radial blood-crimson glow centered behind BLOOD WARRIOR
+        const glow = ctx.createRadialGradient(cx, 152, 20, cx, 152, 340);
+        glow.addColorStop(0, "rgba(210, 32, 22, 0.34)");
+        glow.addColorStop(0.55, "rgba(140, 16, 12, 0.14)");
+        glow.addColorStop(1, "rgba(0, 0, 0, 0)");
+        ctx.fillStyle = glow;
+        ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
+
+        // Animated drifting embers
+        for (const e of titleEmbers) {
+          const ey = ((e.y - titleBlinkTimer * e.speed) % CANVAS_H + CANVAS_H) % CANVAS_H;
+          const ex = e.x + Math.sin(titleBlinkTimer * 1.4 + e.phase) * e.drift;
+          const fade = Math.min(1, ey / 80, (CANVAS_H - ey) / 60);
+          ctx.save();
+          ctx.globalAlpha = e.alpha * fade;
+          ctx.fillStyle = e.color;
+          ctx.beginPath();
+          ctx.arc(ex, ey, e.size, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+        }
+
+        // ---- ORNATE GOTHIC BORDER ----
+        // Outer dark steel frame
+        ctx.strokeStyle = "#362b27";
+        ctx.lineWidth = 8;
+        ctx.strokeRect(14, 14, CANVAS_W - 28, CANVAS_H - 28);
+
+        // Beveled double antique-gold inner frame
+        ctx.strokeStyle = "#c99a32";
+        ctx.lineWidth = 2.5;
+        ctx.strokeRect(24, 24, CANVAS_W - 48, CANVAS_H - 48);
+        ctx.strokeStyle = "rgba(227, 182, 66, 0.45)";
+        ctx.lineWidth = 1.2;
+        ctx.strokeRect(30, 30, CANVAS_W - 60, CANVAS_H - 60);
+
+        // Metallic rivets along border rails
+        ctx.fillStyle = "#b8964e";
+        for (let rx = 90; rx <= CANVAS_W - 90; rx += 95) {
+          if (Math.abs(rx - cx) < 90) continue;
+          ctx.beginPath();
+          ctx.arc(rx, 14, 2.2, 0, Math.PI * 2);
+          ctx.arc(rx, CANVAS_H - 14, 2.2, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        for (let ry = 90; ry <= CANVAS_H - 90; ry += 90) {
+          ctx.beginPath();
+          ctx.arc(14, ry, 2.2, 0, Math.PI * 2);
+          ctx.arc(CANVAS_W - 14, ry, 2.2, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        // Angular gothic corner brackets
+        const drawCorner = (ox, oy, sx, sy) => {
+          ctx.save();
+          ctx.translate(ox, oy);
+          ctx.scale(sx, sy);
+          ctx.fillStyle = "#2b1210";
+          ctx.beginPath();
+          ctx.moveTo(0, 0);
+          ctx.lineTo(54, 0);
+          ctx.lineTo(44, 12);
+          ctx.lineTo(12, 12);
+          ctx.lineTo(12, 44);
+          ctx.lineTo(0, 54);
+          ctx.closePath();
+          ctx.fill();
+          ctx.strokeStyle = "#e3b642";
+          ctx.lineWidth = 2;
+          ctx.stroke();
+
+          // Gold corner diamond spike
+          ctx.fillStyle = "#ffd24d";
+          ctx.beginPath();
+          ctx.moveTo(14, 14);
+          ctx.lineTo(28, 18);
+          ctx.lineTo(22, 22);
+          ctx.lineTo(18, 28);
+          ctx.closePath();
+          ctx.fill();
+          ctx.restore();
+        };
+        drawCorner(14, 14, 1, 1);
+        drawCorner(CANVAS_W - 14, 14, -1, 1);
+        drawCorner(14, CANVAS_H - 14, 1, -1);
+        drawCorner(CANVAS_W - 14, CANVAS_H - 14, -1, -1);
+
+        // Top-center Blood Angel winged blood-drop crest breaking the top rail
+        ctx.save();
+        ctx.translate(cx, 26);
+        // Dark medallion backing
+        ctx.fillStyle = "#180506";
+        ctx.beginPath();
+        ctx.ellipse(0, 2, 74, 19, 0, 0, Math.PI * 2);
+        ctx.fill();
+        // Sweeping gold wings
+        const drawWing = (dir) => {
+          ctx.save();
+          ctx.scale(dir, 1);
+          ctx.fillStyle = "#e0b341";
+          ctx.strokeStyle = "#5c3d0c";
+          ctx.lineWidth = 1.2;
+          ctx.beginPath();
+          ctx.moveTo(10, -2);
+          ctx.lineTo(66, -12);
+          ctx.lineTo(54, -2);
+          ctx.lineTo(60, 4);
+          ctx.lineTo(42, 6);
+          ctx.lineTo(46, 12);
+          ctx.lineTo(10, 6);
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+          ctx.restore();
+        };
+        drawWing(1);
+        drawWing(-1);
+        // Center crimson blood drop gem
+        ctx.fillStyle = "#d92222";
+        ctx.strokeStyle = "#ffd24d";
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(0, -15);
+        ctx.quadraticCurveTo(13, 3, 0, 17);
+        ctx.quadraticCurveTo(-13, 3, 0, -15);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+        ctx.restore();
+
+        // ---- PROMINENT TITLE LAYOUT ----
+        ctx.textAlign = "center";
+
+        // Massive centerpiece: BLOOD WARRIOR
+        ctx.font = "bold 82px Impact, 'Times New Roman', serif";
+        // Deep layered shadow
+        ctx.fillStyle = "rgba(0, 0, 0, 0.9)";
+        ctx.fillText("BLOOD WARRIOR", cx + 6, 172);
+        ctx.fillStyle = "rgba(80, 0, 0, 0.85)";
+        ctx.fillText("BLOOD WARRIOR", cx + 3, 169);
+
+        const titleGrad = ctx.createLinearGradient(0, 96, 0, 172);
+        titleGrad.addColorStop(0, "#ff4d36");
+        titleGrad.addColorStop(0.45, "#d61e1e");
+        titleGrad.addColorStop(1, "#700808");
+        ctx.fillStyle = titleGrad;
+        ctx.fillText("BLOOD WARRIOR", cx, 166);
+        ctx.strokeStyle = "#e3b642";
+        ctx.lineWidth = 2.4;
+        ctx.strokeText("BLOOD WARRIOR", cx, 166);
+
+        // Forged spear-tip horizontal rules flanking "OF WARHAMMER"
+        const drawSpearRule = (xStart, xEnd, tipDir) => {
+          ctx.strokeStyle = "#b88a28";
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.moveTo(xStart, 201);
+          ctx.lineTo(xEnd, 201);
+          ctx.stroke();
+          ctx.fillStyle = "#e3b642";
+          ctx.beginPath();
+          ctx.moveTo(xEnd, 195);
+          ctx.lineTo(xEnd + tipDir * 14, 201);
+          ctx.lineTo(xEnd, 207);
+          ctx.lineTo(xEnd - tipDir * 4, 201);
+          ctx.closePath();
+          ctx.fill();
+        };
+        drawSpearRule(160, 326, 1);
+        drawSpearRule(CANVAS_W - 160, CANVAS_W - 326, -1);
+
+        // Flanked sub-title: OF WARHAMMER
+        ctx.font = "bold 24px Georgia, 'Times New Roman', serif";
+        ctx.fillStyle = "#000";
+        ctx.fillText("OF  WARHAMMER", cx + 2, 210);
+        ctx.fillStyle = "#f2dfb3";
+        ctx.fillText("OF  WARHAMMER", cx, 208);
+
+        // Author credit with diamond accents
+        ctx.font = "italic bold 22px 'Times New Roman', Georgia, serif";
+        ctx.fillStyle = "#e3b642";
+        ctx.fillText("By Gabriel and Steve", cx, 242);
+        ctx.fillStyle = "#c92020";
+        for (const dx of [-128, 128]) {
+          ctx.beginPath();
+          ctx.moveTo(cx + dx, 230);
+          ctx.lineTo(cx + dx + 6, 236);
+          ctx.lineTo(cx + dx, 242);
+          ctx.lineTo(cx + dx - 6, 236);
+          ctx.closePath();
+          ctx.fill();
+        }
+
+        // ---- TWO-COLUMN DARK IRON CONTROLS PLAQUE ----
+        const plaqueW = 560;
+        const plaqueH = 120;
+        const plaqueX = cx - plaqueW * 0.5;
+        const plaqueY = 268;
+        ctx.fillStyle = "rgba(10, 4, 4, 0.72)";
+        drawRoundedRect(ctx, plaqueX, plaqueY, plaqueW, plaqueH, 6);
+        ctx.fill();
+        ctx.strokeStyle = "#7a5b24";
+        ctx.lineWidth = 2;
+        ctx.stroke();
+        ctx.strokeStyle = "rgba(180, 40, 30, 0.35)";
+        ctx.lineWidth = 1;
+        ctx.strokeRect(plaqueX + 5, plaqueY + 5, plaqueW - 10, plaqueH - 10);
+
+        const controls = [
+          { key: "A / D", label: "Move (or Arrows)", col: 0, row: 0 },
+          { key: "SPACE", label: "Attack / Fire", col: 1, row: 0 },
+          { key: "SHIFT", label: "Dashing Attack", col: 0, row: 1 },
+          { key: "ENTER", label: "Inferno AOE", col: 1, row: 1 }
+        ];
+        for (const c of controls) {
+          const bx = plaqueX + 26 + c.col * 270;
+          const by = plaqueY + 22 + c.row * 46;
+          // Keycap badge
+          ctx.fillStyle = "#2b1210";
+          drawRoundedRect(ctx, bx, by, 78, 30, 4);
+          ctx.fill();
+          ctx.strokeStyle = "#e3b642";
+          ctx.lineWidth = 1.6;
+          ctx.stroke();
+          ctx.font = "bold 14px 'Trebuchet MS', Arial, sans-serif";
+          ctx.fillStyle = "#fff4dc";
+          ctx.textAlign = "center";
+          ctx.fillText(c.key, bx + 39, by + 20);
+          // Action label
+          ctx.font = "bold 17px 'Trebuchet MS', Arial, sans-serif";
+          ctx.fillStyle = "#e8d7c5";
+          ctx.textAlign = "left";
+          ctx.fillText(c.label, bx + 92, by + 21);
+        }
+
+        // Blinking start prompt
+        ctx.textAlign = "center";
+        if (Math.floor(titleBlinkTimer * 2.2) % 2 === 0) {
+          ctx.font = "bold 26px Impact, 'Times New Roman', serif";
+          ctx.fillStyle = "#000";
+          ctx.fillText("PRESS ENTER OR SPACE TO START", cx + 2, 452);
+          ctx.fillStyle = "#ffdd55";
+          ctx.fillText("PRESS ENTER OR SPACE TO START", cx, 450);
+        }
+
+        // Subtle SFX mute indicator tucked cleanly inside the bottom-left border
+        ctx.save();
+        ctx.textAlign = "left";
+        ctx.font = "bold 12px 'Trebuchet MS', Arial, sans-serif";
+        ctx.fillStyle = SFX.muted ? "#ff7777" : "#d9c8b8";
+        ctx.fillText(SFX.muted ? "[M] SFX: OFF" : "[M] SFX: ON", 46, CANVAS_H - 42);
+        ctx.restore();
+      }
+
+      // ============================================================
+      // MATH INTERMISSION
+      // ============================================================
+      function generateMathProblem() {
+        const ops = ["+", "−", "×", "÷"];
+        const op = ops[Math.floor(Math.random() * ops.length)];
+        let a, b, answer;
+
+        if (op === "+") {
+          a = 1 + Math.floor(Math.random() * 9);
+          b = 1 + Math.floor(Math.random() * 9);
+          answer = a + b;
+        } else if (op === "−") {
+          a = 1 + Math.floor(Math.random() * 9);
+          b = 1 + Math.floor(Math.random() * 9);
+          if (b > a) {
+            const tmp = a;
+            a = b;
+            b = tmp;
+          }
+          answer = a - b;
+        } else if (op === "×") {
+          a = 1 + Math.floor(Math.random() * 9);
+          b = 1 + Math.floor(Math.random() * 9);
+          answer = a * b;
+        } else {
+          // Single-digit division with exact integer quotient
+          const pairs = [];
+          for (let div = 1; div <= 9; div++) {
+            for (let q = 1; q <= 9; q++) {
+              const prod = div * q;
+              if (prod <= 9) pairs.push([prod, div, q]);
+            }
+          }
+          const pick = pairs[Math.floor(Math.random() * pairs.length)];
+          a = pick[0];
+          b = pick[1];
+          answer = pick[2];
+        }
+
+        return { a, b, op, answer, text: `${a} ${op} ${b} = ?` };
+      }
+
+      function startIntermission() {
+        gameState = STATE.INTERMISSION;
+        mathProblem = generateMathProblem();
+        mathInput = "";
+        mathSolved = false;
+        mathWrongTimer = 0;
+      }
+
+      function drawIntermission() {
+        const bg = ctx.createLinearGradient(0, 0, 0, CANVAS_H);
+        bg.addColorStop(0, "#120303");
+        bg.addColorStop(0.55, "#3b0a0a");
+        bg.addColorStop(1, "#0d0202");
+        ctx.fillStyle = bg;
+        ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
+
+        // Decorative border (matches title screen)
+        ctx.strokeStyle = "rgba(212, 166, 55, 0.45)";
+        ctx.lineWidth = 3;
+        ctx.strokeRect(24, 24, CANVAS_W - 48, CANVAS_H - 48);
+
+        ctx.textAlign = "center";
+
+        // Heading
+        ctx.font = "bold 48px Impact, 'Times New Roman', serif";
+        ctx.fillStyle = "#000";
+        ctx.fillText(`LEVEL ${currentLevel + 1} CLEARED`, CANVAS_W * 0.5 + 3, 113);
+        ctx.fillStyle = "#ffd24d";
+        ctx.fillText(`LEVEL ${currentLevel + 1} CLEARED`, CANVAS_W * 0.5, 110);
+
+        // Subtitle
+        ctx.font = "italic bold 24px 'Times New Roman', Georgia, serif";
+        ctx.fillStyle = "#f0dfd0";
+        ctx.fillText("INTERMISSION — Solve the problem to continue", CANVAS_W * 0.5, 155);
+
+        // Divider line
+        ctx.strokeStyle = "#8a1c1c";
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(CANVAS_W * 0.5 - 240, 178);
+        ctx.lineTo(CANVAS_W * 0.5 + 240, 178);
+        ctx.stroke();
+
+        // Arithmetic problem
+        ctx.font = "bold 72px Impact, 'Times New Roman', serif";
+        ctx.fillStyle = "#000";
+        ctx.fillText(mathProblem.text, CANVAS_W * 0.5 + 4, 269);
+        ctx.fillStyle = "#fff4dc";
+        ctx.fillText(mathProblem.text, CANVAS_W * 0.5, 265);
+
+        // Answer box
+        const boxW = 220;
+        const boxH = 80;
+        const boxX = CANVAS_W * 0.5 - boxW * 0.5;
+        const boxY = 300;
+        const isWrong = !mathSolved && mathWrongTimer > 0;
+
+        if (mathSolved) {
+          ctx.fillStyle = "#1f7a2e";
+          ctx.strokeStyle = "#5dff7a";
+        } else if (isWrong) {
+          ctx.fillStyle = "rgba(75, 10, 10, 0.8)";
+          ctx.strokeStyle = "#ff4242";
+        } else {
+          ctx.fillStyle = "rgba(0, 0, 0, 0.55)";
+          ctx.strokeStyle = "#e3b642";
+        }
+
+        ctx.fillRect(boxX, boxY, boxW, boxH);
+        ctx.lineWidth = 3.5;
+        ctx.strokeRect(boxX, boxY, boxW, boxH);
+
+        // Typed answer + blinking cursor when unsolved
+        const cursor = !mathSolved && Math.floor(titleBlinkTimer * 2.5) % 2 === 0 ? "|" : "";
+        ctx.font = "bold 52px Impact, 'Trebuchet MS', sans-serif";
+        ctx.fillStyle = "#ffffff";
+        ctx.fillText(mathSolved ? `${mathProblem.answer}` : `${mathInput}${cursor}`, CANVAS_W * 0.5, boxY + 58);
+
+        // Feedback / prompts
+        if (mathSolved) {
+          ctx.font = "bold 30px Impact, 'Times New Roman', serif";
+          ctx.fillStyle = "#5dff7a";
+          ctx.fillText("CORRECT!", CANVAS_W * 0.5, 424);
+
+          if (Math.floor(titleBlinkTimer * 2.2) % 2 === 0) {
+            ctx.font = "bold 24px Impact, 'Times New Roman', serif";
+            ctx.fillStyle = "#ffdd55";
+            ctx.fillText(`PRESS ENTER TO BEGIN LEVEL ${currentLevel + 2}`, CANVAS_W * 0.5, 468);
+          }
+        } else {
+          if (isWrong) {
+            ctx.font = "bold 26px Impact, 'Times New Roman', serif";
+            ctx.fillStyle = "#ff5252";
+            ctx.fillText("TRY AGAIN", CANVAS_W * 0.5, 422);
+          }
+
+          ctx.font = "bold 18px 'Trebuchet MS', Arial, sans-serif";
+          ctx.fillStyle = "#d9c8b8";
+          ctx.fillText("Type your answer, BACKSPACE to delete, ENTER to confirm", CANVAS_W * 0.5, 468);
+        }
+      }
+
+      function drawEndOverlay(state) {
+        let heading = "YOU HAVE FALLEN";
+        let headingColor = "#e32626";
+        let sub = "The Greenskin Tide Prevails...";
+        let prompt = "PRESS ENTER TO RESTART";
+        let tint = "rgba(35, 0, 0, 0.72)";
+
+        if (state === STATE.VICTORY) {
+          heading = "VICTORY";
+          headingColor = "#ffd24d";
+          sub = "The Emperor Protects";
+          prompt = "PRESS ENTER TO PLAY AGAIN";
+          tint = "rgba(20, 10, 0, 0.68)";
+        }
+
+        ctx.fillStyle = tint;
+        ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
+
+        ctx.textAlign = "center";
+        ctx.font = "bold 56px Impact, 'Times New Roman', serif";
+        ctx.fillStyle = "#000";
+        ctx.fillText(heading, CANVAS_W * 0.5 + 4, 224);
+        ctx.fillStyle = headingColor;
+        ctx.fillText(heading, CANVAS_W * 0.5, 220);
+
+        ctx.font = "italic bold 26px 'Times New Roman', Georgia, serif";
+        ctx.fillStyle = "#f0dfd0";
+        ctx.fillText(sub, CANVAS_W * 0.5, 270);
+
+        if (Math.floor(titleBlinkTimer * 2.2) % 2 === 0) {
+          ctx.font = "bold 24px Impact, 'Times New Roman', serif";
+          ctx.fillStyle = "#ffdd55";
+          ctx.fillText(prompt, CANVAS_W * 0.5, 355);
+        }
+      }
+
+      // ============================================================
+      // MAIN LOOP
+      // ============================================================
+      let lastTime = 0;
+
+      function update(dt) {
+        titleBlinkTimer += dt;
+
+        // Global SFX mute toggle (works in all states)
+        if (input.wasPressed("KeyM")) {
+          SFX.toggleMute();
+        }
+
+        if (gameState === STATE.TITLE) {
+          if (input.wasPressed("Enter", "NumpadEnter", "Space")) {
+            startLevel(DEV_LEVEL_INDEX);
+            gameState = STATE.PLAYING;
+          }
+          return;
+        }
+
+        if (gameState === STATE.INTERMISSION) {
+          if (mathWrongTimer > 0) {
+            mathWrongTimer = Math.max(0, mathWrongTimer - dt);
+          }
+
+          if (!mathSolved) {
+            // Digit entry (Digit0-9 and Numpad0-9)
+            for (let d = 0; d <= 9; d++) {
+              if (input.wasPressed(`Digit${d}`, `Numpad${d}`) && mathInput.length < 3) {
+                mathInput += String(d);
+              }
+            }
+            if (input.wasPressed("Backspace")) {
+              mathInput = mathInput.slice(0, -1);
+            }
+            if (input.wasPressed("Enter", "NumpadEnter")) {
+              if (mathInput !== "") {
+                if (parseInt(mathInput, 10) === mathProblem.answer) {
+                  mathSolved = true;
+                  mathWrongTimer = 0;
+                  SFX.play("math_correct");
+                } else {
+                  mathWrongTimer = 0.9;
+                  mathInput = "";
+                  SFX.play("math_wrong");
+                }
+              }
+            }
+          } else if (input.wasPressed("Enter", "NumpadEnter")) {
+            startLevel(currentLevel + 1);
+            gameState = STATE.PLAYING;
+          }
+          return;
+        }
+
+        if (gameState === STATE.VICTORY || gameState === STATE.DEFEAT) {
+          // Keep gibs and particles settling gently behind overlay
+          updateGibs(dt);
+          updateParticles(dt);
+          if (input.wasPressed("Enter", "NumpadEnter")) {
+            startLevel(gameState === STATE.VICTORY ? 0 : currentLevel);
+            gameState = STATE.PLAYING;
+          }
+          return;
+        }
+
+        // PLAYING
+        if (levelBannerTimer > 0) {
+          levelBannerTimer = Math.max(0, levelBannerTimer - dt);
+        }
+        updateSpawner(dt);
+        updateTrapdoors(dt);
+        updatePlayer(dt);
+        updateOrks(dt);
+        updateBullets(dt);
+        updatePlayerProjectiles(dt);
+        updateItems(dt);
+        updateGibs(dt);
+        updateParticles(dt);
+        camera.update(player.x + player.w * 0.5, dt);
+
+        if (
+          spawner.killed >= spawner.total &&
+          trapdoors.length === 0 &&
+          getAliveOrkCount() === 0 &&
+          orks.length === 0
+        ) {
+          if (currentLevel < LEVELS.length - 1) {
+            startIntermission();
+          } else {
+            SFX.play("victory");
+            gameState = STATE.VICTORY;
+          }
+        }
+      }
+
+      function render() {
+        ctx.clearRect(0, 0, CANVAS_W, CANVAS_H);
+
+        if (gameState === STATE.TITLE) {
+          drawTitleScreen();
+          return;
+        }
+
+        if (gameState === STATE.INTERMISSION) {
+          drawIntermission();
+          return;
+        }
+
+        const shake = camera.getShakeOffset();
+
+        drawBackground();
+
+        // World-space entities
+        ctx.save();
+        ctx.translate(-camera.x + shake.x, shake.y);
+
+        // Draw gibs, trapdoors, items, & dying Orks behind living ones
+        drawGibs();
+        drawTrapdoors();
+        drawItems();
+
+        const drawEnemy = (o) => {
+          if (o.tank) drawTank(ctx, o);
+          else if (o.big) drawBigOrk(ctx, o);
+          else if (o.gretchin) drawGretchin(ctx, o);
+          else drawOrk(ctx, o);
+        };
+
+        const renderOrkClipped = (o) => {
+          if (o.emerging) {
+            ctx.save();
+            ctx.beginPath();
+            ctx.rect(camera.x - 100, -2000, CANVAS_W + 200, GROUND_Y + 2000);
+            ctx.clip();
+            drawEnemy(o);
+            ctx.restore();
+          } else {
+            drawEnemy(o);
+          }
+        };
+
+        for (const o of orks) {
+          if (o.dying) renderOrkClipped(o);
+        }
+        for (const o of orks) {
+          if (!o.dying) renderOrkClipped(o);
+        }
+
+        drawPlayer(ctx, player);
+        drawBullets();
+        drawPlayerProjectiles();
+        drawEffects();
+
+        ctx.restore();
+
+        drawHUD();
+
+        if (gameState === STATE.VICTORY || gameState === STATE.DEFEAT) {
+          drawEndOverlay(gameState);
+        }
+      }
+
+      // Dev/test helper (e.g., call window.__bwDebug.clearLevel() from console)
+      window.__bwDebug = {
+        clearLevel() {
+          if (gameState === STATE.PLAYING) {
+            orks = [];
+            trapdoors = [];
+            bullets = [];
+            spawner.spawned = spawner.total;
+            spawner.killed = spawner.total;
+          }
+        },
+        spawnItem(kind = "medkit") {
+          if (gameState === STATE.PLAYING && player) {
+            spawnItem(kind, player.x + player.facing * 90, GROUND_Y - ITEM_SIZE, false);
+          }
+        },
+        spawnTank() {
+          if (gameState === STATE.PLAYING && player) {
+            const tank = createOrk(player.x + player.facing * 320, 0, false, "tank");
+            orks.push(tank);
+            spawner.spawned++;
+          }
+        }
+      };
+
+      function loop(timestamp) {
+        if (lastTime === 0) lastTime = timestamp;
+        const rawDt = (timestamp - lastTime) / 1000;
+        lastTime = timestamp;
+        const dt = Math.min(MAX_DT, Math.max(0, rawDt));
+
+        update(dt);
+        render();
+        input.endFrame();
+
+        requestAnimationFrame(loop);
+      }
+
+      requestAnimationFrame(loop);
+    })();
+  </script>
+</body>
+</html>
