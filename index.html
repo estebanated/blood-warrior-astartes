@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <title>BLOOD WARRIOR OF WARHAMMER</title>
   <style>
     * {
@@ -20,6 +20,9 @@
       justify-content: center;
       font-family: "Times New Roman", Georgia, serif;
       user-select: none;
+      -webkit-user-select: none;
+      -webkit-touch-callout: none;
+      touch-action: none;
     }
     #game {
       display: block;
@@ -31,6 +34,7 @@
       aspect-ratio: 16 / 9;
       box-shadow: 0 0 40px rgba(180, 20, 20, 0.35);
       border: 1px solid #3a1212;
+      touch-action: none;
     }
     @media (min-aspect-ratio: 16/9) {
       #game {
@@ -361,15 +365,17 @@
         }
       };
 
-      let activeInputMode = "keyboard"; // "keyboard" | "gamepad"
+      let activeInputMode = "keyboard"; // "keyboard" | "gamepad" | "touch"
       let activeGamepadIndex = null;
       let gamepadConnected = false;
       let gamepadConnectGrace = 0;
+      let touchConnectGrace = 0;
 
       window.addEventListener("keydown", (e) => {
         if (GAME_KEYS.has(e.code)) e.preventDefault();
         if (activeInputMode !== "keyboard") {
           activeInputMode = "keyboard";
+          if (typeof touch !== "undefined") touch.clear();
         }
         if (!e.repeat && !input.held.has(e.code)) {
           input.justPressed.add(e.code);
@@ -377,12 +383,25 @@
         input.held.add(e.code);
       });
 
+      window.addEventListener("mousedown", () => {
+        if (typeof touch !== "undefined" && performance.now() - touch.lastTouchTime <= 600) {
+          return;
+        }
+        if (activeInputMode !== "keyboard") {
+          activeInputMode = "keyboard";
+          if (typeof touch !== "undefined") touch.clear();
+        }
+      });
+
       window.addEventListener("keyup", (e) => {
         if (GAME_KEYS.has(e.code)) e.preventDefault();
         input.held.delete(e.code);
       });
 
-      window.addEventListener("blur", () => input.clear());
+      window.addEventListener("blur", () => {
+        input.clear();
+        if (typeof touch !== "undefined") touch.clear();
+      });
 
       // ============================================================
       // WEB GAMEPAD SUPPORT (auto-connect & seamless keyboard takeover)
@@ -512,6 +531,7 @@
           if (activeInputMode !== "gamepad" && (anyButtonJustPressed || stickTakeover)) {
             activeInputMode = "gamepad";
             input.clear();
+            if (typeof touch !== "undefined") touch.clear();
             this.justActivatedThisFrame = true;
             if (typeof gameState !== "undefined" && gameState === STATE.TITLE) {
               gamepadConnectGrace = 0.25;
@@ -526,6 +546,7 @@
         activeGamepadIndex = e.gamepad.index;
         if (typeof gameState !== "undefined" && gameState === STATE.TITLE && activeInputMode !== "gamepad") {
           activeInputMode = "gamepad";
+          if (typeof touch !== "undefined") touch.clear();
           gamepadConnectGrace = 0.25;
           SFX.play("pickup_powerup", 0.45);
         }
@@ -556,6 +577,240 @@
           }
         }
       });
+
+      // ============================================================
+      // TOUCH SCREEN CONTROLS (edge movement + bottom buttons + tap attack)
+      // ============================================================
+      const TOUCH_EDGE_W = Math.round(CANVAS_W * 0.15); // 144px (15% on each side)
+      const TOUCH_DASH_BTN = { x: 318, y: 472, w: 146, h: 54 };
+      const TOUCH_SUPER_BTN = { x: 496, y: 472, w: 146, h: 54 };
+      const TOUCH_DOUBLE_TAP_MS = 320;
+
+      // On-screen touch keypad for math intermission & death challenge
+      const TOUCH_MATH_KEYS = (() => {
+        const keys = [];
+        const kw = 76;
+        const kh = 52;
+        const gap = 12;
+        const startX = Math.round((CANVAS_W - (6 * kw + 5 * gap)) * 0.5); // 222
+        const rows = [
+          ["1", "2", "3", "4", "5", "6"],
+          ["7", "8", "9", "0", "⌫", "OK"]
+        ];
+        for (let r = 0; r < rows.length; r++) {
+          const y = 332 + r * (kh + gap);
+          for (let c = 0; c < rows[r].length; c++) {
+            keys.push({
+              label: rows[r][c],
+              x: startX + c * (kw + gap),
+              y,
+              w: kw,
+              h: kh
+            });
+          }
+        }
+        return keys;
+      })();
+
+      const touch = {
+        activeTouches: new Map(), // identifier -> { x, y, role }
+        lastTouchTime: 0,
+        lastLeftTapTime: 0,
+        lastRightTapTime: 0,
+        held: { left: false, right: false, dashBtn: false, superBtn: false },
+        justPressed: { attack: false, dash: false, dashDir: 0, special: false, tapStart: false },
+        ripples: [],
+        pointInBtn(x, y, b, pad = 8) {
+          return x >= b.x - pad && x <= b.x + b.w + pad && y >= b.y - pad && y <= b.y + b.h + pad;
+        },
+        coordsFromTouch(t) {
+          const rect = canvas.getBoundingClientRect();
+          const x = ((t.clientX - rect.left) / rect.width) * CANVAS_W;
+          const y = ((t.clientY - rect.top) / rect.height) * CANVAS_H;
+          return {
+            x: Math.max(0, Math.min(CANVAS_W, x)),
+            y: Math.max(0, Math.min(CANVAS_H, y))
+          };
+        },
+        recomputeHeld() {
+          let left = false;
+          let right = false;
+          let dashBtn = false;
+          let superBtn = false;
+          for (const entry of this.activeTouches.values()) {
+            if (entry.role === "left") left = true;
+            else if (entry.role === "right") right = true;
+            else if (entry.role === "dashBtn") dashBtn = true;
+            else if (entry.role === "superBtn") superBtn = true;
+          }
+          this.held.left = left;
+          this.held.right = right;
+          this.held.dashBtn = dashBtn;
+          this.held.superBtn = superBtn;
+        },
+        isHeld(action) {
+          return !!this.held[action];
+        },
+        wasPressed(action) {
+          return !!this.justPressed[action];
+        },
+        endFrame() {
+          this.justPressed.attack = false;
+          this.justPressed.dash = false;
+          this.justPressed.dashDir = 0;
+          this.justPressed.special = false;
+          this.justPressed.tapStart = false;
+        },
+        clear() {
+          this.activeTouches.clear();
+          this.held.left = false;
+          this.held.right = false;
+          this.held.dashBtn = false;
+          this.held.superBtn = false;
+          this.endFrame();
+        }
+      };
+
+      function submitMathAnswer() {
+        if (mathInput === "") return;
+        if (parseInt(mathInput, 10) === mathProblem.answer) {
+          mathSolved = true;
+          mathWrongTimer = 0;
+          SFX.play("math_correct");
+        } else {
+          mathWrongTimer = 0.9;
+          mathInput = "";
+          SFX.play("math_wrong");
+        }
+      }
+
+      function handleMathKeypadTap(x, y) {
+        for (const k of TOUCH_MATH_KEYS) {
+          if (touch.pointInBtn(x, y, k, 4)) {
+            if (k.label === "⌫") {
+              mathInput = mathInput.slice(0, -1);
+            } else if (k.label === "OK") {
+              submitMathAnswer();
+            } else if (mathInput.length < 3) {
+              mathInput += k.label;
+            }
+            return true;
+          }
+        }
+        return false;
+      }
+
+      function cycleChapter() {
+        chapterIndex = (chapterIndex + 1) % CHAPTERS.length;
+        geneSeedPulse = 1.0;
+        const ch = CHAPTERS[chapterIndex];
+        document.title = `${ch.word} WARRIOR OF WARHAMMER`;
+        canvas.style.boxShadow = ch.canvasShadow;
+        canvas.style.borderColor = ch.canvasBorder;
+        SFX.play("pickup_powerup", 0.7);
+      }
+
+      canvas.addEventListener("touchstart", (e) => {
+        e.preventDefault();
+        const now = performance.now();
+        touch.lastTouchTime = now;
+        const wasTouchBefore = activeInputMode === "touch";
+        if (!wasTouchBefore) {
+          activeInputMode = "touch";
+          input.clear();
+          if (typeof gameState !== "undefined" && gameState === STATE.TITLE) {
+            touchConnectGrace = 0.25;
+            SFX.play("pickup_powerup", 0.45);
+          }
+        }
+
+        for (let i = 0; i < e.changedTouches.length; i++) {
+          const t = e.changedTouches[i];
+          const { x, y } = touch.coordsFromTouch(t);
+          let role = "ui";
+
+          if (gameState === STATE.TITLE) {
+            if (typeof isOnGeneSeed === "function" && isOnGeneSeed(x, y)) {
+              cycleChapter();
+            } else if (x < 170 && y > CANVAS_H - 70) {
+              SFX.toggleMute();
+            } else if (wasTouchBefore && touchConnectGrace <= 0) {
+              touch.justPressed.tapStart = true;
+            }
+          } else if (gameState === STATE.INTERMISSION || gameState === STATE.DEFEAT) {
+            if (mathSolved) {
+              touch.justPressed.tapStart = true;
+            } else {
+              handleMathKeypadTap(x, y);
+            }
+          } else if (gameState === STATE.VICTORY) {
+            touch.justPressed.tapStart = true;
+          } else if (gameState === STATE.PLAYING) {
+            if (x < 130 && y > CANVAS_H - 42) {
+              SFX.toggleMute();
+            } else if (touch.pointInBtn(x, y, TOUCH_DASH_BTN)) {
+              role = "dashBtn";
+              touch.justPressed.dash = true;
+            } else if (touch.pointInBtn(x, y, TOUCH_SUPER_BTN)) {
+              role = "superBtn";
+              touch.justPressed.special = true;
+            } else if (x <= TOUCH_EDGE_W) {
+              role = "left";
+              if (now - touch.lastLeftTapTime <= TOUCH_DOUBLE_TAP_MS) {
+                touch.justPressed.dash = true;
+                touch.justPressed.dashDir = -1;
+                touch.lastLeftTapTime = 0;
+              } else {
+                touch.lastLeftTapTime = now;
+              }
+            } else if (x >= CANVAS_W - TOUCH_EDGE_W) {
+              role = "right";
+              if (now - touch.lastRightTapTime <= TOUCH_DOUBLE_TAP_MS) {
+                touch.justPressed.dash = true;
+                touch.justPressed.dashDir = 1;
+                touch.lastRightTapTime = 0;
+              } else {
+                touch.lastRightTapTime = now;
+              }
+            } else {
+              role = "attack";
+              touch.justPressed.attack = true;
+              touch.ripples.push({ x, y, life: 0.22, maxLife: 0.22 });
+            }
+          }
+
+          touch.activeTouches.set(t.identifier, { x, y, role });
+        }
+        touch.recomputeHeld();
+      }, { passive: false });
+
+      canvas.addEventListener("touchmove", (e) => {
+        e.preventDefault();
+        for (let i = 0; i < e.changedTouches.length; i++) {
+          const t = e.changedTouches[i];
+          const entry = touch.activeTouches.get(t.identifier);
+          if (!entry) continue;
+          const { x, y } = touch.coordsFromTouch(t);
+          entry.x = x;
+          entry.y = y;
+          if (entry.role === "left" || entry.role === "right" || entry.role === "edgeSlide") {
+            if (x <= TOUCH_EDGE_W) entry.role = "left";
+            else if (x >= CANVAS_W - TOUCH_EDGE_W) entry.role = "right";
+            else entry.role = "edgeSlide";
+          }
+        }
+        touch.recomputeHeld();
+      }, { passive: false });
+
+      const onTouchEnd = (e) => {
+        e.preventDefault();
+        for (let i = 0; i < e.changedTouches.length; i++) {
+          touch.activeTouches.delete(e.changedTouches[i].identifier);
+        }
+        touch.recomputeHeld();
+      };
+      canvas.addEventListener("touchend", onTouchEnd, { passive: false });
+      canvas.addEventListener("touchcancel", onTouchEnd, { passive: false });
 
       // ============================================================
       // SEEDED RANDOM & BACKGROUND SILHOUETTES
@@ -1830,14 +2085,18 @@
         }
 
         const usePad = activeInputMode === "gamepad";
+        const useTouch = activeInputMode === "touch";
 
-        // Trigger Special 1: Dash (Shift / A or B) — disabled while inside Tank or mid-air
+        // Trigger Special 1: Dash (Shift / A or B / Touch button or edge double-tap) — disabled while inside Tank or mid-air
         if (
           player.tankTimer <= 0 &&
           player.onGround &&
-          (usePad ? gamepad.wasPressed("dash") : input.wasPressed("ShiftLeft", "ShiftRight")) &&
+          (useTouch ? touch.wasPressed("dash") : usePad ? gamepad.wasPressed("dash") : input.wasPressed("ShiftLeft", "ShiftRight")) &&
           player.dashCooldown <= 0
         ) {
+          if (useTouch && touch.justPressed.dashDir !== 0) {
+            player.facing = touch.justPressed.dashDir;
+          }
           player.dashTimer = DASH_DURATION;
           player.dashCooldown = DASH_COOLDOWN;
           player.dashDir = player.facing;
@@ -1850,9 +2109,9 @@
           return;
         }
 
-        // Trigger Special 2: Chapter AOE (Enter / X or Y) — Inferno / Ultraslash / Deathwing
+        // Trigger Special 2: Chapter AOE (Enter / X or Y / Touch Super button) — Inferno / Ultraslash / Deathwing
         if (
-          (usePad ? gamepad.wasPressed("special") : input.wasPressed("Enter", "NumpadEnter")) &&
+          (useTouch ? touch.wasPressed("special") : usePad ? gamepad.wasPressed("special") : input.wasPressed("Enter", "NumpadEnter")) &&
           player.infernoCooldown <= 0
         ) {
           const sp = CHAPTERS[chapterIndex].special;
@@ -1894,8 +2153,8 @@
           }
         }
 
-        // Trigger primary attack (Space / Shoulder buttons): Tank shell / Bolter / Melta / Chainsword
-        if ((usePad ? gamepad.wasPressed("attack") : input.wasPressed("Space")) && player.meleeCooldown <= 0) {
+        // Trigger primary attack (Space / Shoulder buttons / Tap screen): Tank shell / Bolter / Melta / Chainsword
+        if ((useTouch ? touch.wasPressed("attack") : usePad ? gamepad.wasPressed("attack") : input.wasPressed("Space")) && player.meleeCooldown <= 0) {
           if (player.tankTimer > 0) {
             const pcx = player.x + player.w * 0.5;
             const mx = pcx + player.facing * 56;
@@ -2026,8 +2285,8 @@
 
         // Movement input (half speed while swinging; tank uses its own speed)
         let moveDir = 0;
-        if (usePad ? gamepad.isHeld("left") : input.isHeld("KeyA", "ArrowLeft")) moveDir -= 1;
-        if (usePad ? gamepad.isHeld("right") : input.isHeld("KeyD", "ArrowRight")) moveDir += 1;
+        if (useTouch ? touch.isHeld("left") : usePad ? gamepad.isHeld("left") : input.isHeld("KeyA", "ArrowLeft")) moveDir -= 1;
+        if (useTouch ? touch.isHeld("right") : usePad ? gamepad.isHeld("right") : input.isHeld("KeyD", "ArrowRight")) moveDir += 1;
 
         const baseSpeed = player.tankTimer > 0 ? PLAYER_TANK_SPEED : PLAYER_SPEED;
         const speedMult = player.meleeTimer > 0 && player.tankTimer <= 0 ? 0.5 : 1.0;
@@ -5400,10 +5659,17 @@
 
         const sp = CHAPTERS[chapterIndex].special;
         const usePadHud = activeInputMode === "gamepad";
-        drawCooldownBar(padY + 30, usePadHud ? "A/B: DASH" : "SHIFT: DASH", player.dashCooldown, DASH_COOLDOWN, "#c43025", "#5e1c17");
+        const useTouchHud = activeInputMode === "touch";
+        const dashHudLabel = useTouchHud ? "DASH" : usePadHud ? "A/B: DASH" : "SHIFT: DASH";
+        const specialHudLabel = useTouchHud
+          ? sp.titleLabel.toUpperCase()
+          : usePadHud
+            ? `X/Y: ${sp.titleLabel.toUpperCase()}`
+            : sp.hudLabel;
+        drawCooldownBar(padY + 30, dashHudLabel, player.dashCooldown, DASH_COOLDOWN, "#c43025", "#5e1c17");
         drawCooldownBar(
           padY + 54,
-          usePadHud ? `X/Y: ${sp.titleLabel.toUpperCase()}` : sp.hudLabel,
+          specialHudLabel,
           player.infernoCooldown,
           INFERNO_COOLDOWN,
           sp.hudReady,
@@ -5529,9 +5795,135 @@
         ctx.fillStyle = "rgba(0, 0, 0, 0.55)";
         const ctrlW = 128;
         ctx.fillRect(CANVAS_W - padX - ctrlW, CANVAS_H - 30, ctrlW, 20);
-        ctx.fillStyle = usePadHud ? "#5dff7a" : "#d9c8b8";
-        ctx.fillText(usePadHud ? "CTRL: GAMEPAD" : "CTRL: KEYBOARD", CANVAS_W - padX - 8, CANVAS_H - 16);
+        ctx.fillStyle = useTouchHud ? "#7ef4ff" : usePadHud ? "#5dff7a" : "#d9c8b8";
+        const ctrlText = useTouchHud ? "CTRL: TOUCH" : usePadHud ? "CTRL: GAMEPAD" : "CTRL: KEYBOARD";
+        ctx.fillText(ctrlText, CANVAS_W - padX - 8, CANVAS_H - 16);
         ctx.restore();
+      }
+
+      function drawTouchOverlay() {
+        const sp = CHAPTERS[chapterIndex].special;
+        const leftHeld = touch.isHeld("left");
+        const rightHeld = touch.isHeld("right");
+
+        // Left 15% edge movement zone
+        ctx.save();
+        const leftGrad = ctx.createLinearGradient(0, 0, TOUCH_EDGE_W, 0);
+        leftGrad.addColorStop(0, leftHeld ? "rgba(255, 210, 80, 0.28)" : "rgba(255, 255, 255, 0.11)");
+        leftGrad.addColorStop(1, "rgba(255, 255, 255, 0)");
+        ctx.fillStyle = leftGrad;
+        ctx.fillRect(0, 0, TOUCH_EDGE_W, CANVAS_H);
+        ctx.strokeStyle = leftHeld ? "rgba(255, 215, 95, 0.5)" : "rgba(255, 255, 255, 0.18)";
+        ctx.lineWidth = 1.5;
+        ctx.setLineDash([8, 8]);
+        ctx.beginPath();
+        ctx.moveTo(TOUCH_EDGE_W, 60);
+        ctx.lineTo(TOUCH_EDGE_W, CANVAS_H - 40);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.textAlign = "center";
+        ctx.fillStyle = leftHeld ? "rgba(255, 235, 145, 0.9)" : "rgba(255, 244, 220, 0.42)";
+        ctx.font = "bold 40px 'Trebuchet MS', Arial, sans-serif";
+        ctx.fillText("◀", TOUCH_EDGE_W * 0.5, 266);
+        ctx.font = "bold 11px 'Trebuchet MS', Arial, sans-serif";
+        ctx.fillText("2× DASH", TOUCH_EDGE_W * 0.5, 294);
+        ctx.restore();
+
+        // Right 15% edge movement zone
+        ctx.save();
+        const rxStart = CANVAS_W - TOUCH_EDGE_W;
+        const rightGrad = ctx.createLinearGradient(CANVAS_W, 0, rxStart, 0);
+        rightGrad.addColorStop(0, rightHeld ? "rgba(255, 210, 80, 0.28)" : "rgba(255, 255, 255, 0.11)");
+        rightGrad.addColorStop(1, "rgba(255, 255, 255, 0)");
+        ctx.fillStyle = rightGrad;
+        ctx.fillRect(rxStart, 0, TOUCH_EDGE_W, CANVAS_H);
+        ctx.strokeStyle = rightHeld ? "rgba(255, 215, 95, 0.5)" : "rgba(255, 255, 255, 0.18)";
+        ctx.lineWidth = 1.5;
+        ctx.setLineDash([8, 8]);
+        ctx.beginPath();
+        ctx.moveTo(rxStart, 60);
+        ctx.lineTo(rxStart, CANVAS_H - 40);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.textAlign = "center";
+        ctx.fillStyle = rightHeld ? "rgba(255, 235, 145, 0.9)" : "rgba(255, 244, 220, 0.42)";
+        ctx.font = "bold 40px 'Trebuchet MS', Arial, sans-serif";
+        ctx.fillText("▶", rxStart + TOUCH_EDGE_W * 0.5, 266);
+        ctx.font = "bold 11px 'Trebuchet MS', Arial, sans-serif";
+        ctx.fillText("2× DASH", rxStart + TOUCH_EDGE_W * 0.5, 294);
+        ctx.restore();
+
+        // Subtle center tap-attack ripples
+        for (const rp of touch.ripples) {
+          const t = 1 - Math.max(0, rp.life / rp.maxLife);
+          ctx.save();
+          ctx.strokeStyle = `rgba(255, 244, 210, ${0.55 * (1 - t)})`;
+          ctx.lineWidth = 2.5 * (1 - t) + 0.8;
+          ctx.beginPath();
+          ctx.arc(rp.x, rp.y, 12 + t * 28, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.restore();
+        }
+
+        // Bottom translucent action button helper
+        const drawTouchBtn = (btn, label, remaining, maxCd, readyColor, chargeColor, pressed, disabled) => {
+          const ready = !disabled && remaining <= 0;
+          const progress = disabled ? 0 : ready ? 1 : Math.max(0, Math.min(1, 1 - remaining / maxCd));
+          ctx.save();
+          ctx.globalAlpha = disabled ? 0.35 : pressed ? 0.96 : 0.78;
+          ctx.fillStyle = "rgba(12, 8, 8, 0.62)";
+          drawRoundedRect(ctx, btn.x, btn.y, btn.w, btn.h, 12);
+          ctx.fill();
+
+          if (progress > 0) {
+            ctx.save();
+            drawRoundedRect(ctx, btn.x + 2, btn.y + 2, btn.w - 4, btn.h - 4, 10);
+            ctx.clip();
+            ctx.fillStyle = ready ? readyColor : chargeColor;
+            ctx.globalAlpha = disabled ? 0.25 : ready ? (pressed ? 0.75 : 0.52) : 0.42;
+            ctx.fillRect(btn.x + 2, btn.y + 2, (btn.w - 4) * progress, btn.h - 4);
+            ctx.restore();
+          }
+
+          ctx.strokeStyle = ready ? (pressed ? "#ffffff" : "#ffd97d") : "rgba(210, 195, 180, 0.45)";
+          ctx.lineWidth = pressed ? 3 : 2;
+          drawRoundedRect(ctx, btn.x, btn.y, btn.w, btn.h, 12);
+          ctx.stroke();
+
+          ctx.textAlign = "center";
+          ctx.fillStyle = ready ? "#fff8e8" : "#d0c4b8";
+          ctx.font = "bold 15px 'Trebuchet MS', Arial, sans-serif";
+          ctx.fillText(label, btn.x + btn.w * 0.5, btn.y + 24);
+          ctx.font = "bold 11px 'Trebuchet MS', Arial, sans-serif";
+          ctx.fillStyle = ready ? "#ffe07d" : "#bfb4a8";
+          ctx.fillText(
+            disabled ? "IN TANK" : ready ? "READY" : `${remaining.toFixed(1)}s`,
+            btn.x + btn.w * 0.5,
+            btn.y + 42
+          );
+          ctx.restore();
+        };
+
+        drawTouchBtn(
+          TOUCH_DASH_BTN,
+          "DASH",
+          player.dashCooldown,
+          DASH_COOLDOWN,
+          "#c43025",
+          "#5e1c17",
+          touch.isHeld("dashBtn"),
+          player.tankTimer > 0
+        );
+        drawTouchBtn(
+          TOUCH_SUPER_BTN,
+          sp.titleLabel.toUpperCase(),
+          player.infernoCooldown,
+          INFERNO_COOLDOWN,
+          sp.hudReady,
+          sp.hudCharge,
+          touch.isHeld("superBtn"),
+          false
+        );
       }
 
       // ============================================================
@@ -5706,16 +6098,11 @@
       });
 
       canvas.addEventListener("click", (evt) => {
+        if (performance.now() - touch.lastTouchTime <= 600) return;
         if (gameState !== STATE.TITLE) return;
         const { x, y } = getCanvasCoords(evt);
         if (!isOnGeneSeed(x, y)) return;
-        chapterIndex = (chapterIndex + 1) % CHAPTERS.length;
-        geneSeedPulse = 1.0;
-        const ch = CHAPTERS[chapterIndex];
-        document.title = `${ch.word} WARRIOR OF WARHAMMER`;
-        canvas.style.boxShadow = ch.canvasShadow;
-        canvas.style.borderColor = ch.canvasBorder;
-        SFX.play("pickup_powerup", 0.7);
+        cycleChapter();
       });
 
       // Pre-seeded drifting embers for the title screen
@@ -6023,9 +6410,9 @@
           ctx.fill();
         }
 
-        // ---- SIDE-BY-SIDE KEYBOARD + CONTROLLER PLAQUE ----
-        const plaqueW = 780;
-        const plaqueH = 154;
+        // ---- SINGLE ACTIVE-MODE CONTROLS PLAQUE ----
+        const plaqueW = 560;
+        const plaqueH = 152;
         const plaqueX = cx - plaqueW * 0.5;
         const plaqueY = 258;
         ctx.fillStyle = ch.plaqueBg;
@@ -6038,125 +6425,96 @@
         ctx.lineWidth = 1;
         ctx.strokeRect(plaqueX + 5, plaqueY + 5, plaqueW - 10, plaqueH - 10);
 
-        // Subtle active-panel tint & border
-        const kbActive = activeInputMode === "keyboard";
-        const padActive = activeInputMode === "gamepad";
-        const halfW = plaqueW * 0.5;
+        const isPad = activeInputMode === "gamepad";
+        const isTouch = activeInputMode === "touch";
+        const headerTitle = isTouch
+          ? "TOUCH CONTROLS"
+          : isPad
+            ? "CONTROLLER CONTROLS"
+            : "KEYBOARD CONTROLS";
+        const rows = isTouch
+          ? [
+              { key: "LEFT / RIGHT EDGE", label: "Move  (2× Tap = Dash)" },
+              { key: "TAP SCREEN", label: "Attack / Fire" },
+              { key: "DASH BUTTON", label: "Dash / Dodge" },
+              { key: "SUPER BUTTON", label: ch.special.titleLabel }
+            ]
+          : isPad
+            ? [
+                { key: "STICK / D-PAD", label: "Move" },
+                { key: "LB / RB / LT / RT", label: "Attack / Fire" },
+                { key: "A / B", label: "Dash / Dodge" },
+                { key: "X / Y", label: ch.special.titleLabel }
+              ]
+            : [
+                { key: "A / D  ← / →", label: "Move" },
+                { key: "SPACE", label: "Attack / Fire" },
+                { key: "SHIFT", label: "Dash / Dodge" },
+                { key: "ENTER", label: ch.special.titleLabel }
+              ];
 
-        ctx.save();
-        if (kbActive) {
-          ctx.fillStyle = "rgba(227, 182, 66, 0.08)";
-          drawRoundedRect(ctx, plaqueX + 7, plaqueY + 7, halfW - 10, plaqueH - 14, 4);
-          ctx.fill();
-          ctx.strokeStyle = "rgba(227, 182, 66, 0.55)";
-          ctx.lineWidth = 1.4;
-          ctx.stroke();
-        }
-        if (padActive) {
-          ctx.fillStyle = "rgba(93, 255, 122, 0.08)";
-          drawRoundedRect(ctx, plaqueX + halfW + 3, plaqueY + 7, halfW - 10, plaqueH - 14, 4);
-          ctx.fill();
-          ctx.strokeStyle = "rgba(93, 255, 122, 0.55)";
-          ctx.lineWidth = 1.4;
-          ctx.stroke();
-        }
-        ctx.restore();
+        // Header + ACTIVE badge
+        ctx.textAlign = "left";
+        ctx.font = "bold 14px Georgia, 'Times New Roman', serif";
+        ctx.fillStyle = "#e3b642";
+        ctx.fillText(headerTitle, plaqueX + 26, plaqueY + 25);
 
-        // Vertical gold divider between Keyboard and Controller
-        ctx.strokeStyle = "#7a5b24";
-        ctx.lineWidth = 1.6;
+        const pillText = "ACTIVE";
+        ctx.font = "bold 10px 'Trebuchet MS', Arial, sans-serif";
+        const pillW = Math.max(58, ctx.measureText(pillText).width + 16);
+        const pillX = plaqueX + plaqueW - 26 - pillW;
+        const pillY = plaqueY + 11;
+        ctx.fillStyle = "rgba(25, 92, 42, 0.85)";
+        drawRoundedRect(ctx, pillX, pillY, pillW, 18, 9);
+        ctx.fill();
+        ctx.strokeStyle = "#5dff7a";
+        ctx.lineWidth = 1.2;
+        ctx.stroke();
+        ctx.fillStyle = "#8cff9f";
+        ctx.textAlign = "center";
+        ctx.fillText(pillText, pillX + pillW * 0.5, pillY + 12.5);
+
+        // Subtle horizontal rule beneath header
+        ctx.strokeStyle = "rgba(227, 182, 66, 0.35)";
+        ctx.lineWidth = 1;
         ctx.beginPath();
-        ctx.moveTo(cx, plaqueY + 12);
-        ctx.lineTo(cx, plaqueY + plaqueH - 12);
+        ctx.moveTo(plaqueX + 22, plaqueY + 35);
+        ctx.lineTo(plaqueX + plaqueW - 22, plaqueY + 35);
         ctx.stroke();
 
-        // Panel headers + active/connection status pills
-        const drawPanelHeader = (panelX, title, pillText, pillBg, pillBorder, pillColor) => {
-          ctx.textAlign = "left";
-          ctx.font = "bold 14px Georgia, 'Times New Roman', serif";
-          ctx.fillStyle = "#e3b642";
-          ctx.fillText(title, panelX + 22, plaqueY + 26);
-
-          ctx.font = "bold 10px 'Trebuchet MS', Arial, sans-serif";
-          const pillW = Math.max(58, ctx.measureText(pillText).width + 16);
-          const pillX = panelX + halfW - 22 - pillW;
-          const pillY = plaqueY + 13;
-          ctx.fillStyle = pillBg;
-          drawRoundedRect(ctx, pillX, pillY, pillW, 18, 9);
+        // 4 control rows
+        const badgeW = 166;
+        const badgeH = 22;
+        for (let i = 0; i < rows.length; i++) {
+          const c = rows[i];
+          const bx = plaqueX + 48;
+          const by = plaqueY + 43 + i * 26.5;
+          ctx.fillStyle = ch.keycapFill;
+          drawRoundedRect(ctx, bx, by, badgeW, badgeH, 4);
           ctx.fill();
-          ctx.strokeStyle = pillBorder;
-          ctx.lineWidth = 1.2;
+          ctx.strokeStyle = "#e3b642";
+          ctx.lineWidth = 1.3;
           ctx.stroke();
-          ctx.fillStyle = pillColor;
+
+          ctx.font = "bold 12px 'Trebuchet MS', Arial, sans-serif";
+          ctx.fillStyle = "#fff4dc";
           ctx.textAlign = "center";
-          ctx.fillText(pillText, pillX + pillW * 0.5, pillY + 12.5);
-        };
+          ctx.fillText(c.key, bx + badgeW * 0.5, by + 15);
 
-        drawPanelHeader(
-          plaqueX,
-          "KEYBOARD",
-          kbActive ? "ACTIVE" : "PRESS ANY KEY",
-          kbActive ? "rgba(25, 92, 42, 0.85)" : "rgba(40, 34, 30, 0.7)",
-          kbActive ? "#5dff7a" : "#70655c",
-          kbActive ? "#8cff9f" : "#b8ada2"
-        );
-        drawPanelHeader(
-          plaqueX + halfW,
-          "CONTROLLER",
-          padActive ? "ACTIVE" : gamepadConnected ? "CONNECTED" : "PRESS ANY BUTTON",
-          padActive ? "rgba(25, 92, 42, 0.85)" : gamepadConnected ? "rgba(95, 72, 18, 0.85)" : "rgba(40, 34, 30, 0.7)",
-          padActive ? "#5dff7a" : gamepadConnected ? "#e3b642" : "#70655c",
-          padActive ? "#8cff9f" : gamepadConnected ? "#ffe07d" : "#b8ada2"
-        );
-
-        const kbControls = [
-          { key: "A / D  ← / →", label: "Move" },
-          { key: "SPACE", label: "Attack / Fire" },
-          { key: "SHIFT", label: "Dash / Dodge" },
-          { key: "ENTER", label: ch.special.titleLabel }
-        ];
-        const padControls = [
-          { key: "STICK / D-PAD", label: "Move" },
-          { key: "LB / RB / LT / RT", label: "Attack / Fire" },
-          { key: "A / B", label: "Dash / Dodge" },
-          { key: "X / Y", label: ch.special.titleLabel }
-        ];
-
-        const drawControlColumn = (panelX, rows) => {
-          const badgeW = 128;
-          const badgeH = 22;
-          for (let i = 0; i < rows.length; i++) {
-            const c = rows[i];
-            const bx = panelX + 22;
-            const by = plaqueY + 42 + i * 27;
-            ctx.fillStyle = ch.keycapFill;
-            drawRoundedRect(ctx, bx, by, badgeW, badgeH, 4);
-            ctx.fill();
-            ctx.strokeStyle = "#e3b642";
-            ctx.lineWidth = 1.3;
-            ctx.stroke();
-
-            ctx.font = "bold 11.5px 'Trebuchet MS', Arial, sans-serif";
-            ctx.fillStyle = "#fff4dc";
-            ctx.textAlign = "center";
-            ctx.fillText(c.key, bx + badgeW * 0.5, by + 15);
-
-            ctx.font = "bold 15px 'Trebuchet MS', Arial, sans-serif";
-            ctx.fillStyle = "#e8d7c5";
-            ctx.textAlign = "left";
-            ctx.fillText(c.label, bx + badgeW + 14, by + 16);
-          }
-        };
-
-        drawControlColumn(plaqueX, kbControls);
-        drawControlColumn(plaqueX + halfW, padControls);
+          ctx.font = "bold 16px 'Trebuchet MS', Arial, sans-serif";
+          ctx.fillStyle = "#e8d7c5";
+          ctx.textAlign = "left";
+          ctx.fillText(c.label, bx + badgeW + 22, by + 16);
+        }
 
         // Blinking start prompt
         ctx.textAlign = "center";
         if (Math.floor(titleBlinkTimer * 2.2) % 2 === 0) {
-          const startPrompt = padActive
-            ? "PRESS A OR START TO START"
-            : "PRESS ENTER OR SPACE TO START";
+          const startPrompt = isTouch
+            ? "TAP SCREEN TO START"
+            : isPad
+              ? "PRESS A OR START TO START"
+              : "PRESS ENTER OR SPACE TO START";
           ctx.font = "bold 26px Impact, 'Times New Roman', serif";
           ctx.fillStyle = "#000";
           ctx.fillText(startPrompt, cx + 2, 458);
@@ -6172,8 +6530,12 @@
         ctx.fillText(SFX.muted ? "[M] SFX: OFF" : "[M] SFX: ON", 46, CANVAS_H - 42);
         // Active input indicator tucked inside the bottom-right border
         ctx.textAlign = "right";
-        ctx.fillStyle = padActive ? "#5dff7a" : "#d9c8b8";
-        ctx.fillText(padActive ? "INPUT: CONTROLLER" : "INPUT: KEYBOARD", CANVAS_W - 46, CANVAS_H - 42);
+        ctx.fillStyle = isTouch ? "#7ef4ff" : isPad ? "#5dff7a" : "#d9c8b8";
+        ctx.fillText(
+          isTouch ? "INPUT: TOUCH" : isPad ? "INPUT: CONTROLLER" : "INPUT: KEYBOARD",
+          CANVAS_W - 46,
+          CANVAS_H - 42
+        );
         ctx.restore();
       }
 
@@ -6240,22 +6602,17 @@
             mathInput = mathInput.slice(0, -1);
           }
           if (input.wasPressed("Enter", "NumpadEnter")) {
-            if (mathInput !== "") {
-              if (parseInt(mathInput, 10) === mathProblem.answer) {
-                mathSolved = true;
-                mathWrongTimer = 0;
-                SFX.play("math_correct");
-              } else {
-                mathWrongTimer = 0.9;
-                mathInput = "";
-                SFX.play("math_wrong");
-              }
-            }
+            submitMathAnswer();
           }
           return false;
         }
 
-        return input.wasPressed("Enter", "NumpadEnter") || gamepad.wasPressed("dash") || gamepad.wasPressed("start");
+        return (
+          input.wasPressed("Enter", "NumpadEnter") ||
+          gamepad.wasPressed("dash") ||
+          gamepad.wasPressed("start") ||
+          touch.wasPressed("tapStart")
+        );
       }
 
       function startIntermission() {
@@ -6264,19 +6621,24 @@
       }
 
       function drawMathChallengeBody(topY, solvedPrompt) {
+        const useTouchKeypad = activeInputMode === "touch" && !mathSolved;
+        const problemY = useTouchKeypad ? topY - 40 : topY;
+        const isWrong = !mathSolved && mathWrongTimer > 0;
+
         // Arithmetic problem
-        ctx.font = "bold 72px Impact, 'Times New Roman', serif";
+        ctx.font = useTouchKeypad
+          ? "bold 56px Impact, 'Times New Roman', serif"
+          : "bold 72px Impact, 'Times New Roman', serif";
         ctx.fillStyle = "#000";
-        ctx.fillText(mathProblem.text, CANVAS_W * 0.5 + 4, topY + 4);
+        ctx.fillText(mathProblem.text, CANVAS_W * 0.5 + 4, problemY + 4);
         ctx.fillStyle = "#fff4dc";
-        ctx.fillText(mathProblem.text, CANVAS_W * 0.5, topY);
+        ctx.fillText(mathProblem.text, CANVAS_W * 0.5, problemY);
 
         // Answer box
         const boxW = 220;
-        const boxH = 80;
+        const boxH = useTouchKeypad ? 62 : 80;
         const boxX = CANVAS_W * 0.5 - boxW * 0.5;
-        const boxY = topY + 35;
-        const isWrong = !mathSolved && mathWrongTimer > 0;
+        const boxY = useTouchKeypad ? problemY + 18 : topY + 35;
 
         if (mathSolved) {
           ctx.fillStyle = "#1f7a2e";
@@ -6295,9 +6657,50 @@
 
         // Typed answer + blinking cursor when unsolved
         const cursor = !mathSolved && Math.floor(titleBlinkTimer * 2.5) % 2 === 0 ? "|" : "";
-        ctx.font = "bold 52px Impact, 'Trebuchet MS', sans-serif";
+        ctx.font = useTouchKeypad
+          ? "bold 42px Impact, 'Trebuchet MS', sans-serif"
+          : "bold 52px Impact, 'Trebuchet MS', sans-serif";
         ctx.fillStyle = "#ffffff";
-        ctx.fillText(mathSolved ? `${mathProblem.answer}` : `${mathInput}${cursor}`, CANVAS_W * 0.5, boxY + 58);
+        ctx.fillText(mathSolved ? `${mathProblem.answer}` : `${mathInput}${cursor}`, CANVAS_W * 0.5, boxY + (useTouchKeypad ? 46 : 58));
+
+        if (useTouchKeypad) {
+          if (isWrong) {
+            ctx.save();
+            ctx.textAlign = "left";
+            ctx.font = "bold 22px Impact, 'Times New Roman', serif";
+            ctx.fillStyle = "#ff5252";
+            ctx.fillText("TRY AGAIN", boxX + boxW + 20, boxY + 40);
+            ctx.restore();
+          }
+
+          // Two-row translucent numeric keypad
+          for (const k of TOUCH_MATH_KEYS) {
+            ctx.save();
+            const isOk = k.label === "OK";
+            const isDel = k.label === "⌫";
+            ctx.fillStyle = isOk
+              ? "rgba(25, 110, 48, 0.85)"
+              : isDel
+                ? "rgba(110, 32, 24, 0.82)"
+                : "rgba(18, 16, 16, 0.78)";
+            drawRoundedRect(ctx, k.x, k.y, k.w, k.h, 8);
+            ctx.fill();
+            ctx.strokeStyle = isOk ? "#5dff7a" : "#e3b642";
+            ctx.lineWidth = 2;
+            ctx.stroke();
+
+            ctx.textAlign = "center";
+            ctx.font = "bold 24px 'Trebuchet MS', Arial, sans-serif";
+            ctx.fillStyle = "#fff8e8";
+            ctx.fillText(k.label, k.x + k.w * 0.5, k.y + 34);
+            ctx.restore();
+          }
+
+          ctx.font = "bold 16px 'Trebuchet MS', Arial, sans-serif";
+          ctx.fillStyle = "#d9c8b8";
+          ctx.fillText("Tap digits to enter your answer, then tap OK", CANVAS_W * 0.5, 482);
+          return;
+        }
 
         // Feedback / prompts
         if (mathSolved) {
@@ -6359,14 +6762,17 @@
         ctx.lineTo(CANVAS_W * 0.5 + 240, 178);
         ctx.stroke();
 
-        const nextPrompt = activeInputMode === "gamepad"
-          ? `PRESS A / START FOR LEVEL ${currentLevel + 2}`
-          : `PRESS ENTER TO BEGIN LEVEL ${currentLevel + 2}`;
+        const nextPrompt = activeInputMode === "touch"
+          ? `TAP SCREEN FOR LEVEL ${currentLevel + 2}`
+          : activeInputMode === "gamepad"
+            ? `PRESS A / START FOR LEVEL ${currentLevel + 2}`
+            : `PRESS ENTER TO BEGIN LEVEL ${currentLevel + 2}`;
         drawMathChallengeBody(265, nextPrompt);
       }
 
       function drawEndOverlay(state) {
         const usePadEnd = activeInputMode === "gamepad";
+        const useTouchEnd = activeInputMode === "touch";
         if (state === STATE.DEFEAT) {
           ctx.fillStyle = "rgba(28, 0, 0, 0.86)";
           ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
@@ -6394,7 +6800,11 @@
           ctx.lineTo(CANVAS_W * 0.5 + 240, 162);
           ctx.stroke();
 
-          const continuePrompt = usePadEnd ? "PRESS A OR START TO CONTINUE" : "PRESS ENTER TO CONTINUE";
+          const continuePrompt = useTouchEnd
+            ? "TAP SCREEN TO CONTINUE"
+            : usePadEnd
+              ? "PRESS A OR START TO CONTINUE"
+              : "PRESS ENTER TO CONTINUE";
           drawMathChallengeBody(242, continuePrompt);
           return;
         }
@@ -6403,7 +6813,11 @@
         const heading = "VICTORY";
         const headingColor = "#ffd24d";
         const sub = "The Emperor Protects";
-        const prompt = usePadEnd ? "PRESS A OR START TO PLAY AGAIN" : "PRESS ENTER TO PLAY AGAIN";
+        const prompt = useTouchEnd
+          ? "TAP SCREEN TO PLAY AGAIN"
+          : usePadEnd
+            ? "PRESS A OR START TO PLAY AGAIN"
+            : "PRESS ENTER TO PLAY AGAIN";
 
         ctx.fillStyle = "rgba(20, 10, 0, 0.68)";
         ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
@@ -6436,6 +6850,13 @@
         if (gamepadConnectGrace > 0) {
           gamepadConnectGrace = Math.max(0, gamepadConnectGrace - dt);
         }
+        if (touchConnectGrace > 0) {
+          touchConnectGrace = Math.max(0, touchConnectGrace - dt);
+        }
+        for (let i = touch.ripples.length - 1; i >= 0; i--) {
+          touch.ripples[i].life -= dt;
+          if (touch.ripples[i].life <= 0) touch.ripples.splice(i, 1);
+        }
         titleBlinkTimer += dt;
         if (geneSeedPulse > 0) {
           geneSeedPulse = Math.max(0, geneSeedPulse - dt * 1.8);
@@ -6454,7 +6875,8 @@
               (!gamepad.justActivatedThisFrame &&
                 gamepadConnectGrace <= 0 &&
                 (gamepad.wasPressed("dash") || gamepad.wasPressed("attack") || gamepad.wasPressed("special"))));
-          if (kbStart || padStart) {
+          const touchStart = activeInputMode === "touch" && touch.wasPressed("tapStart");
+          if (kbStart || padStart || touchStart) {
             geneSeedHovered = false;
             canvas.style.cursor = "default";
             startLevel(DEV_LEVEL_INDEX);
@@ -6485,7 +6907,12 @@
           // Keep gibs and particles settling gently behind overlay
           updateGibs(dt);
           updateParticles(dt);
-          if (input.wasPressed("Enter", "NumpadEnter") || gamepad.wasPressed("dash") || gamepad.wasPressed("start")) {
+          if (
+            input.wasPressed("Enter", "NumpadEnter") ||
+            gamepad.wasPressed("dash") ||
+            gamepad.wasPressed("start") ||
+            touch.wasPressed("tapStart")
+          ) {
             startLevel(0);
             gameState = STATE.PLAYING;
           }
@@ -6584,6 +7011,10 @@
 
         drawHUD();
 
+        if (activeInputMode === "touch" && gameState === STATE.PLAYING) {
+          drawTouchOverlay();
+        }
+
         if (gameState === STATE.VICTORY || gameState === STATE.DEFEAT) {
           drawEndOverlay(gameState);
         }
@@ -6623,6 +7054,7 @@
         update(dt);
         render();
         input.endFrame();
+        touch.endFrame();
 
         requestAnimationFrame(loop);
       }
