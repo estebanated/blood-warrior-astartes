@@ -208,14 +208,14 @@
       // Totals: L1=20, L2=30, L3=45, L4=68, L5=101 (+ Tau Commander Boss)
 
       // Tau Commander final boss tuning (Level 5)
-      const BOSS_W = 136;
-      const BOSS_H = 250;
+      const BOSS_W = 204;
+      const BOSS_H = 375;
       const BOSS_MAX_HP = 120;
       const BOSS_SPEED = 58;
       const BOSS_STOMP_DAMAGE = 2;
       const BOSS_ORB_DAMAGE = 2;
       const BOSS_ORB_SPEED = 210;
-      const BOSS_DEFLECT_DAMAGE = 25;
+      const BOSS_DEFLECT_DAMAGE = 19;
       const BOSS_MISSILE_DAMAGE = 2;
       const BOSS_MISSILE_AOE_R = 56;
       const BOSS_SWORD_DAMAGE = 2;
@@ -2393,7 +2393,7 @@
           }
 
           // State transitions
-          if (absDist < 125 && boss.stompCooldown <= 0) {
+          if (absDist < 165 && boss.stompCooldown <= 0) {
             boss.state = "stompWindup";
             boss.stateTimer = 0.55;
             boss.stompHitDone = false;
@@ -2408,14 +2408,14 @@
             // Launch 4 missiles straight up past the top edge of the screen
             const spreadOffsets = [0, -170, 170, Math.random() < 0.5 ? -260 : 260];
             for (let m = 0; m < 4; m++) {
-              const podOffset = (m < 2 ? -32 : 32) + (m % 2 === 0 ? -8 : 8);
+              const podOffset = (m < 2 ? -boss.w * 0.24 : boss.w * 0.24) + (m % 2 === 0 ? -10 : 10);
               const tx = Math.max(
                 Math.max(80, camera.x + 60),
                 Math.min(Math.min(WORLD_WIDTH - 80, camera.x + CANVAS_W - 60), pcx + spreadOffsets[m] + (Math.random() - 0.5) * 35)
               );
               bossMissiles.push({
                 x: bcx + podOffset,
-                y: boss.y + 38,
+                y: boss.y + boss.h * 0.15,
                 vy: -820 - m * 40,
                 phase: "ascending",
                 warnTimer: 1.15 + m * 0.22,
@@ -2437,7 +2437,7 @@
             boss.stompFootLift = 0;
             SFX.play("tank_aoe", 0.75);
             camera.addShake(0.28, 9);
-            const stompX = bcx + boss.facing * 26;
+            const stompX = bcx + boss.facing * (boss.w * 0.2);
             shockwaves.push({
               x: stompX,
               y: GROUND_Y - 4,
@@ -2495,8 +2495,8 @@
               boss.orbShotDelay -= dt;
               if (boss.orbShotDelay <= 0) {
                 const shotIdx = 2 - boss.orbShotsLeft;
-                const muzzleX = bcx + boss.facing * 72;
-                const muzzleY = boss.y + 128 + shotIdx * 10;
+                const muzzleX = bcx + boss.facing * (boss.w * 0.53);
+                const muzzleY = boss.y + boss.h * 0.52 + shotIdx * 14;
                 bossOrbs.push({
                   x: muzzleX,
                   y: muzzleY,
@@ -6042,27 +6042,28 @@
         const cyan = flash ? "#ffffff" : "#38e8ff";
 
         const stride = b.state === "walk" ? Math.sin(b.walkDist * 0.08) * 12 : 0;
+        const bossScale = b.h / 250;
         const lift = b.stompFootLift * 46;
 
         // Heavy ground shadow
         ctx.save();
         ctx.fillStyle = "rgba(0, 0, 0, 0.52)";
         ctx.beginPath();
-        ctx.ellipse(cx, GROUND_Y + 4, 72, 11, 0, 0, Math.PI * 2);
+        ctx.ellipse(cx, GROUND_Y + 4, 72 * bossScale, 11 * bossScale, 0, 0, Math.PI * 2);
         ctx.fill();
         // Warning stomp glow under front foot during windup
         if (b.state === "stompWindup") {
           const warnPulse = 0.5 + 0.5 * Math.sin(titleBlinkTimer * 28);
           ctx.fillStyle = `rgba(255, 85, 35, ${0.4 + 0.35 * warnPulse})`;
           ctx.beginPath();
-          ctx.ellipse(cx + b.facing * 26, GROUND_Y + 2, 58, 12, 0, 0, Math.PI * 2);
+          ctx.ellipse(cx + b.facing * 26 * bossScale, GROUND_Y + 2, 58 * bossScale, 12 * bossScale, 0, 0, Math.PI * 2);
           ctx.fill();
         }
         ctx.restore();
 
         ctx.save();
         ctx.translate(cx, bottomY);
-        ctx.scale(b.facing, 1);
+        ctx.scale(b.facing * bossScale, bossScale);
 
         // Tall dorsal white jetpack fins & missile pods (behind torso)
         const podGlow = b.state === "missileLaunch";
