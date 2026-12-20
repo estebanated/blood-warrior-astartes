@@ -359,7 +359,7 @@
       // CANVAS SETUP
       // ============================================================
       const canvas = document.getElementById("game");
-      const ctx = canvas.getContext("2d");
+      const ctx = canvas.getContext("2d", { alpha: false }) || canvas.getContext("2d");
 
       // ============================================================
       // INPUT (with edge detection for "just pressed")
@@ -839,6 +839,116 @@
       const bgFarSpires = [];
       const bgMidRuins = [];
       const bgGroundDetails = [];
+      let farLayerCanvas = null;
+      let midLayerCanvas = null;
+      let cachedSkyGrad = null;
+      let cachedGroundGrad = null;
+      let cachedHpGrad = null;
+      let cachedTouchLeftIdle = null;
+      let cachedTouchLeftActive = null;
+      let cachedTouchRightIdle = null;
+      let cachedTouchRightActive = null;
+      const glowSpriteCache = new Map();
+
+      function swapRemove(arr, i) {
+        const last = arr.length - 1;
+        if (i !== last) arr[i] = arr[last];
+        arr.pop();
+      }
+
+      function getMaxParticles() {
+        return activeInputMode === "touch" || (navigator.hardwareConcurrency && navigator.hardwareConcurrency <= 4)
+          ? 280
+          : MAX_PARTICLES;
+      }
+
+      function getMaxGibs() {
+        return activeInputMode === "touch" || (navigator.hardwareConcurrency && navigator.hardwareConcurrency <= 4)
+          ? 120
+          : MAX_GIBS;
+      }
+
+      function getGlowSprite(rgb) {
+        let sprite = glowSpriteCache.get(rgb);
+        if (sprite) return sprite;
+        sprite = document.createElement("canvas");
+        sprite.width = 128;
+        sprite.height = 128;
+        const gctx = sprite.getContext("2d");
+        const grad = gctx.createRadialGradient(64, 64, 2, 64, 64, 64);
+        grad.addColorStop(0, `rgba(${rgb}, 0.85)`);
+        grad.addColorStop(0.5, `rgba(${rgb}, 0.3)`);
+        grad.addColorStop(1, `rgba(${rgb}, 0)`);
+        gctx.fillStyle = grad;
+        gctx.fillRect(0, 0, 128, 128);
+        glowSpriteCache.set(rgb, sprite);
+        return sprite;
+      }
+
+      function bakeParallaxLayers() {
+        // Far gothic spires offscreen canvas
+        const farW = Math.ceil(WORLD_WIDTH * 0.4 + CANVAS_W + 240);
+        farLayerCanvas = document.createElement("canvas");
+        farLayerCanvas.width = farW;
+        farLayerCanvas.height = GROUND_Y;
+        const fctx = farLayerCanvas.getContext("2d");
+        fctx.fillStyle = "#1c090a";
+        for (const s of bgFarSpires) {
+          const sx = s.x + 120;
+          const sy = GROUND_Y - s.h;
+          fctx.fillRect(sx, sy, s.w, s.h);
+          if (s.spire) {
+            fctx.beginPath();
+            fctx.moveTo(sx + s.w * 0.15, sy);
+            fctx.lineTo(sx + s.w * 0.5, sy - (s.broken ? 25 : 65));
+            fctx.lineTo(sx + s.w * 0.85, sy);
+            fctx.closePath();
+            fctx.fill();
+          }
+          fctx.fillStyle = "rgba(180, 62, 22, 0.3)";
+          for (let w = 0; w < s.windowCount; w++) {
+            const wx = sx + (w + 1) * (s.w / (s.windowCount + 1)) - 4;
+            const wy = sy + 28 + (w % 2) * 18;
+            if (wy + 24 < GROUND_Y - 20) {
+              fctx.fillRect(wx, wy, 8, 22);
+            }
+          }
+          fctx.fillStyle = "#1c090a";
+        }
+
+        // Mid ruined walls & pillars offscreen canvas
+        const midW = Math.ceil(WORLD_WIDTH * 0.7 + CANVAS_W + 240);
+        midLayerCanvas = document.createElement("canvas");
+        midLayerCanvas.width = midW;
+        midLayerCanvas.height = GROUND_Y;
+        const mctx = midLayerCanvas.getContext("2d");
+        mctx.fillStyle = "#2b1311";
+        for (const r of bgMidRuins) {
+          const rx = r.x + 120;
+          mctx.beginPath();
+          mctx.moveTo(rx, GROUND_Y);
+          for (const n of r.notches) {
+            mctx.lineTo(rx + r.w * n.u, GROUND_Y - r.h * n.v);
+          }
+          mctx.lineTo(rx + r.w, GROUND_Y);
+          mctx.closePath();
+          mctx.fill();
+
+          if (r.archHole && r.w > 85) {
+            mctx.fillStyle = "#3f140e";
+            const aw = r.w * 0.28;
+            const ah = Math.min(36, r.h * 0.35);
+            const ax = rx + (r.w - aw) * 0.5;
+            mctx.beginPath();
+            mctx.arc(ax + aw * 0.5, GROUND_Y - ah * 0.65, aw * 0.5, Math.PI, 0);
+            mctx.lineTo(ax + aw, GROUND_Y);
+            mctx.lineTo(ax, GROUND_Y);
+            mctx.closePath();
+            mctx.fill();
+            mctx.fillStyle = "#2b1311";
+          }
+        }
+      }
 
       function initBackground() {
         const rng = createRng(40000);
@@ -898,6 +1008,7 @@
         }
       }
       initBackground();
+      bakeParallaxLayers();
 
       // ============================================================
       // GAME STATE & WORLD OBJECTS
@@ -1118,8 +1229,9 @@
       }
 
       function spawnParticle(p) {
-        if (particles.length >= MAX_PARTICLES) {
-          particles.shift();
+        const cap = getMaxParticles();
+        while (particles.length >= cap) {
+          swapRemove(particles, 0);
         }
         particles.push({
           x: p.x,
@@ -1175,8 +1287,9 @@
       }
 
       function pushGib(g) {
-        if (gibs.length >= MAX_GIBS) {
-          gibs.shift();
+        const cap = getMaxGibs();
+        while (gibs.length >= cap) {
+          swapRemove(gibs, 0);
         }
         gibs.push(g);
       }
@@ -3833,11 +3946,12 @@
       }
 
       function updateGibs(dt) {
+        const trailAllowed = particles.length <= getMaxParticles() * 0.65;
         for (let i = gibs.length - 1; i >= 0; i--) {
           const g = gibs[i];
           g.life -= dt;
           if (g.life <= 0) {
-            gibs.splice(i, 1);
+            swapRemove(gibs, i);
             continue;
           }
 
@@ -3888,7 +4002,7 @@
               if (Math.abs(g.vx) < 4) g.vx = 0;
               if (Math.abs(g.vrot) < 0.2) g.vrot = 0;
             }
-          } else if (Math.hypot(g.vx, g.vy) > 130 && Math.random() < 0.35) {
+          } else if (trailAllowed && Math.hypot(g.vx, g.vy) > 130 && Math.random() < 0.35) {
             // Trailing glowing ember while airborne
             spawnParticle({
               x: g.x + (Math.random() - 0.5) * g.w * 0.5,
@@ -3908,15 +4022,16 @@
       }
 
       function updateParticles(dt) {
+        const dt60 = dt * 60;
         for (let i = particles.length - 1; i >= 0; i--) {
           const p = particles[i];
           p.life -= dt;
           if (p.life <= 0) {
-            particles.splice(i, 1);
+            swapRemove(particles, i);
             continue;
           }
           p.vy += p.gravity * dt;
-          const damp = Math.pow(p.drag, dt * 60);
+          const damp = Math.max(0, 1 - (1 - p.drag) * dt60);
           p.vx *= damp;
           p.vy *= damp;
           p.x += p.vx * dt;
@@ -3927,7 +4042,7 @@
           const sw = shockwaves[i];
           sw.life -= dt;
           if (sw.life <= 0) {
-            shockwaves.splice(i, 1);
+            swapRemove(shockwaves, i);
             continue;
           }
           const t = 1 - sw.life / sw.maxLife;
@@ -3939,7 +4054,7 @@
           const ef = specialEffects[i];
           ef.life -= dt;
           if (ef.life <= 0) {
-            specialEffects.splice(i, 1);
+            swapRemove(specialEffects, i);
             continue;
           }
           if (ef.followPlayer && player) {
@@ -3986,7 +4101,7 @@
           const ft = floatingTexts[i];
           ft.life -= dt;
           if (ft.life <= 0) {
-            floatingTexts.splice(i, 1);
+            swapRemove(floatingTexts, i);
             continue;
           }
           ft.y += ft.vy * dt;
@@ -4012,89 +4127,39 @@
       }
 
       function drawBackground() {
-        // Hellish dark orange/red sky gradient
-        const sky = ctx.createLinearGradient(0, 0, 0, GROUND_Y);
-        sky.addColorStop(0, "#120406");
-        sky.addColorStop(0.42, "#2f0b0b");
-        sky.addColorStop(0.75, "#6b1b10");
-        sky.addColorStop(1, "#a83819");
-        ctx.fillStyle = sky;
+        // Cached hellish dark orange/red sky gradient
+        if (!cachedSkyGrad) {
+          cachedSkyGrad = ctx.createLinearGradient(0, 0, 0, GROUND_Y);
+          cachedSkyGrad.addColorStop(0, "#120406");
+          cachedSkyGrad.addColorStop(0.42, "#2f0b0b");
+          cachedSkyGrad.addColorStop(0.75, "#6b1b10");
+          cachedSkyGrad.addColorStop(1, "#a83819");
+        }
+        ctx.fillStyle = cachedSkyGrad;
         ctx.fillRect(0, 0, CANVAS_W, GROUND_Y);
 
-        // Subtle smoky sun/glow behind ruins
+        // Subtle smoky sun/glow behind ruins (cached radial sprite)
         const glowX = CANVAS_W * 0.52 - camera.x * 0.05;
-        const glow = ctx.createRadialGradient(glowX, 260, 20, glowX, 260, 320);
-        glow.addColorStop(0, "rgba(255, 120, 40, 0.25)");
-        glow.addColorStop(1, "rgba(255, 50, 10, 0)");
-        ctx.fillStyle = glow;
-        ctx.fillRect(0, 0, CANVAS_W, GROUND_Y);
+        ctx.save();
+        ctx.globalAlpha = 0.3;
+        ctx.drawImage(getGlowSprite("255, 110, 35"), glowX - 320, 260 - 320, 640, 640);
+        ctx.restore();
 
-        // Layer 1: Far gothic spires (parallax 0.2x)
+        // Layer 1 & 2: Pre-baked offscreen parallax canvases
         const farScroll = camera.x * 0.2;
-        ctx.fillStyle = "#1c090a";
-        for (const s of bgFarSpires) {
-          const sx = s.x - farScroll;
-          if (sx + s.w < -40 || sx > CANVAS_W + 40) continue;
-          const sy = GROUND_Y - s.h;
+        ctx.drawImage(farLayerCanvas, farScroll + 120, 0, CANVAS_W, GROUND_Y, 0, 0, CANVAS_W, GROUND_Y);
 
-          ctx.fillRect(sx, sy, s.w, s.h);
-          if (s.spire) {
-            ctx.beginPath();
-            ctx.moveTo(sx + s.w * 0.15, sy);
-            ctx.lineTo(sx + s.w * 0.5, sy - (s.broken ? 25 : 65));
-            ctx.lineTo(sx + s.w * 0.85, sy);
-            ctx.closePath();
-            ctx.fill();
-          }
-          // Gothic lancet windows glowing dim orange
-          ctx.fillStyle = "rgba(180, 62, 22, 0.3)";
-          for (let w = 0; w < s.windowCount; w++) {
-            const wx = sx + (w + 1) * (s.w / (s.windowCount + 1)) - 4;
-            const wy = sy + 28 + (w % 2) * 18;
-            if (wy + 24 < GROUND_Y - 20) {
-              ctx.fillRect(wx, wy, 8, 22);
-            }
-          }
-          ctx.fillStyle = "#1c090a";
-        }
-
-        // Layer 2: Mid ruined walls & pillars (parallax 0.5x)
         const midScroll = camera.x * 0.5;
-        ctx.fillStyle = "#2b1311";
-        for (const r of bgMidRuins) {
-          const rx = r.x - midScroll;
-          if (rx + r.w < -40 || rx > CANVAS_W + 40) continue;
+        ctx.drawImage(midLayerCanvas, midScroll + 120, 0, CANVAS_W, GROUND_Y, 0, 0, CANVAS_W, GROUND_Y);
 
-          ctx.beginPath();
-          ctx.moveTo(rx, GROUND_Y);
-          for (const n of r.notches) {
-            ctx.lineTo(rx + r.w * n.u, GROUND_Y - r.h * n.v);
-          }
-          ctx.lineTo(rx + r.w, GROUND_Y);
-          ctx.closePath();
-          ctx.fill();
-
-          if (r.archHole && r.w > 85) {
-            ctx.fillStyle = "#3f140e";
-            const aw = r.w * 0.28;
-            const ah = Math.min(36, r.h * 0.35);
-            const ax = rx + (r.w - aw) * 0.5;
-            ctx.beginPath();
-            ctx.arc(ax + aw * 0.5, GROUND_Y - ah * 0.65, aw * 0.5, Math.PI, 0);
-            ctx.lineTo(ax + aw, GROUND_Y);
-            ctx.lineTo(ax, GROUND_Y);
-            ctx.closePath();
-            ctx.fill();
-            ctx.fillStyle = "#2b1311";
-          }
+        // Cached ground strip gradient (1.0x world scroll)
+        if (!cachedGroundGrad) {
+          cachedGroundGrad = ctx.createLinearGradient(0, GROUND_Y, 0, CANVAS_H);
+          cachedGroundGrad.addColorStop(0, "#4a3328");
+          cachedGroundGrad.addColorStop(0.18, "#31221b");
+          cachedGroundGrad.addColorStop(1, "#18100d");
         }
-
-        // Ground strip (1.0x world scroll)
-        const groundGrad = ctx.createLinearGradient(0, GROUND_Y, 0, CANVAS_H);
-        groundGrad.addColorStop(0, "#4a3328");
-        groundGrad.addColorStop(0.18, "#31221b");
-        groundGrad.addColorStop(1, "#18100d");
-        ctx.fillStyle = groundGrad;
+        ctx.fillStyle = cachedGroundGrad;
         ctx.fillRect(0, GROUND_Y, CANVAS_W, CANVAS_H - GROUND_Y);
 
         // Top curb highlight
@@ -5481,7 +5546,10 @@
       }
 
       function drawItems() {
+        const viewLeft = camera.x - 100;
+        const viewRight = camera.x + CANVAS_W + 100;
         for (const item of items) {
+          if (item.x + item.w < viewLeft || item.x > viewRight) continue;
           if (item.life < 3.0 && Math.floor(item.life * 8) % 2 === 0) continue;
           const bob = item.onGround ? Math.sin(item.bobTimer * 4) * 4 : 0;
           const cx = item.x + item.w * 0.5;
@@ -5832,7 +5900,10 @@
       }
 
       function drawGibs() {
+        const viewLeft = camera.x - 140;
+        const viewRight = camera.x + CANVAS_W + 140;
         for (const g of gibs) {
+          if (g.x < viewLeft || g.x > viewRight) continue;
           const alpha = g.life < 0.6 ? Math.max(0, g.life / 0.6) : 1;
           const glowRgb = g.glowRgb || "255, 165, 45";
           const lifeFrac = Math.max(0, Math.min(1, g.life / (g.maxLife || 3.5)));
@@ -5840,19 +5911,13 @@
           const auraR = Math.max(g.w, g.h) * 1.2;
 
           ctx.save();
-          ctx.globalAlpha = alpha;
           ctx.translate(g.x, g.y);
 
-          // Luminous radial glow aura behind exploding body part
-          const auraGrad = ctx.createRadialGradient(0, 0, 1, 0, 0, auraR);
-          auraGrad.addColorStop(0, `rgba(${glowRgb}, ${0.65 * glowStrength})`);
-          auraGrad.addColorStop(0.5, `rgba(${glowRgb}, ${0.22 * glowStrength})`);
-          auraGrad.addColorStop(1, `rgba(${glowRgb}, 0)`);
-          ctx.fillStyle = auraGrad;
-          ctx.beginPath();
-          ctx.arc(0, 0, auraR, 0, Math.PI * 2);
-          ctx.fill();
+          // Cached offscreen radial glow sprite (no per-gib createRadialGradient!)
+          ctx.globalAlpha = alpha * glowStrength * 0.78;
+          ctx.drawImage(getGlowSprite(glowRgb), -auraR, -auraR, auraR * 2, auraR * 2);
 
+          ctx.globalAlpha = alpha;
           ctx.rotate(g.rot);
 
           ctx.fillStyle = g.color;
@@ -5912,7 +5977,10 @@
       }
 
       function drawBullets() {
+        const viewLeft = camera.x - 80;
+        const viewRight = camera.x + CANVAS_W + 80;
         for (const b of bullets) {
+          if (b.x < viewLeft || b.x > viewRight) continue;
           const dir = b.vx >= 0 ? 1 : -1;
           ctx.save();
           if (b.kind === "shell") {
@@ -6298,8 +6366,11 @@
       }
 
       function drawPlayerProjectiles() {
+        const viewLeft = camera.x - 80;
+        const viewRight = camera.x + CANVAS_W + 80;
         // Arcing tank shells & bolter rounds
         for (const p of playerProjectiles) {
+          if (p.x < viewLeft || p.x > viewRight) continue;
           ctx.save();
           ctx.translate(p.x, p.y);
           if (p.kind === "tankShell") {
@@ -6565,60 +6636,38 @@
           } else if (ef.kind === "gibGlow") {
             const fade = Math.max(0, 1 - t);
             const r = ef.radius * (0.75 + t * 0.45);
+            const glowSprite = getGlowSprite(ef.rgb);
             ctx.save();
-            // Radial explosion collision glow sphere
-            const sphereGrad = ctx.createRadialGradient(ef.x, ef.y, r * 0.06, ef.x, ef.y, r);
-            sphereGrad.addColorStop(0, `rgba(255, 248, 215, ${0.72 * fade})`);
-            sphereGrad.addColorStop(0.35, `rgba(${ef.rgb}, ${0.52 * fade})`);
-            sphereGrad.addColorStop(0.72, `rgba(${ef.rgb}, ${0.18 * fade})`);
-            sphereGrad.addColorStop(1, `rgba(${ef.rgb}, 0)`);
-            ctx.fillStyle = sphereGrad;
-            ctx.beginPath();
-            ctx.arc(ef.x, ef.y, r, 0, Math.PI * 2);
-            ctx.fill();
+            // Cached radial explosion collision glow sphere
+            ctx.globalAlpha = 0.72 * fade;
+            ctx.drawImage(glowSprite, ef.x - r, ef.y - r, r * 2, r * 2);
 
-            // Glowing elliptical collision ground pool underneath the blast
+            // Cached glowing elliptical collision ground pool underneath the blast
             const poolRx = ef.radius * (0.85 + t * 0.35);
             const poolRy = 14 + t * 8;
-            ctx.save();
-            ctx.translate(ef.x, GROUND_Y);
-            ctx.scale(1, poolRy / Math.max(1, poolRx));
-            const poolGrad = ctx.createRadialGradient(0, 0, poolRx * 0.05, 0, 0, poolRx);
-            poolGrad.addColorStop(0, `rgba(255, 245, 200, ${0.72 * fade})`);
-            poolGrad.addColorStop(0.45, `rgba(${ef.rgb}, ${0.5 * fade})`);
-            poolGrad.addColorStop(1, `rgba(${ef.rgb}, 0)`);
-            ctx.fillStyle = poolGrad;
-            ctx.beginPath();
-            ctx.arc(0, 0, poolRx, 0, Math.PI * 2);
-            ctx.fill();
-            ctx.restore();
+            ctx.globalAlpha = 0.68 * fade;
+            ctx.drawImage(glowSprite, ef.x - poolRx, GROUND_Y - poolRy, poolRx * 2, poolRy * 2);
             ctx.restore();
           } else if (ef.kind === "gibImpact") {
             const fade = Math.max(0, 1 - t);
             const rx = ef.radius * (0.7 + t * 0.5);
             const ry = 7 + t * 4;
             ctx.save();
-            ctx.translate(ef.x, ef.y);
-            ctx.scale(1, ry / Math.max(1, rx));
-            const impGrad = ctx.createRadialGradient(0, 0, rx * 0.04, 0, 0, rx);
-            impGrad.addColorStop(0, `rgba(255, 250, 220, ${0.88 * fade})`);
-            impGrad.addColorStop(0.42, `rgba(${ef.rgb}, ${0.62 * fade})`);
-            impGrad.addColorStop(1, `rgba(${ef.rgb}, 0)`);
-            ctx.fillStyle = impGrad;
-            ctx.beginPath();
-            ctx.arc(0, 0, rx, 0, Math.PI * 2);
-            ctx.fill();
+            ctx.globalAlpha = 0.85 * fade;
+            ctx.drawImage(getGlowSprite(ef.rgb), ef.x - rx, ef.y - ry, rx * 2, ry * 2);
             ctx.restore();
           }
         }
 
-        // Particles
+        // Particles (frustum-culled, batched without per-particle save/restore)
+        const pViewLeft = camera.x - 100;
+        const pViewRight = camera.x + CANVAS_W + 100;
+        ctx.save();
         for (const p of particles) {
+          if (p.x < pViewLeft || p.x > pViewRight) continue;
           const t = 1 - Math.max(0, p.life / p.maxLife);
           const size = Math.max(0.5, p.size + (p.endSize - p.size) * t);
-          const alpha = p.alpha * (1 - t);
-          ctx.save();
-          ctx.globalAlpha = alpha;
+          ctx.globalAlpha = p.alpha * (1 - t);
           ctx.fillStyle = p.color;
           if (p.shape === "afterimage") {
             drawRoundedRect(ctx, p.x - size * 0.8, p.y - size * 1.9, size * 1.6, size * 3.8, 5);
@@ -6628,8 +6677,8 @@
             ctx.arc(p.x, p.y, size, 0, Math.PI * 2);
             ctx.fill();
           }
-          ctx.restore();
         }
+        ctx.restore();
 
         // Floating combat callouts (no points!)
         for (const ft of floatingTexts) {
@@ -6657,10 +6706,12 @@
         ctx.fillStyle = "rgba(15, 5, 5, 0.8)";
         ctx.fillRect(padX, padY, hpW, hpH);
         const hpRatio = player.hp / player.maxHp;
-        const hpGrad = ctx.createLinearGradient(padX, padY, padX, padY + hpH);
-        hpGrad.addColorStop(0, "#e62e2e");
-        hpGrad.addColorStop(1, "#8c0e0e");
-        ctx.fillStyle = hpGrad;
+        if (!cachedHpGrad) {
+          cachedHpGrad = ctx.createLinearGradient(padX, padY, padX, padY + hpH);
+          cachedHpGrad.addColorStop(0, "#e62e2e");
+          cachedHpGrad.addColorStop(1, "#8c0e0e");
+        }
+        ctx.fillStyle = cachedHpGrad;
         ctx.fillRect(padX + 2, padY + 2, (hpW - 4) * hpRatio, hpH - 4);
         ctx.strokeStyle = "#d4a637";
         ctx.lineWidth = 2;
@@ -6889,12 +6940,26 @@
         const leftHeld = touch.isHeld("left");
         const rightHeld = touch.isHeld("right");
 
+        // Cached touch edge gradients
+        if (!cachedTouchLeftIdle) {
+          cachedTouchLeftIdle = ctx.createLinearGradient(0, 0, TOUCH_EDGE_W, 0);
+          cachedTouchLeftIdle.addColorStop(0, "rgba(255, 255, 255, 0.11)");
+          cachedTouchLeftIdle.addColorStop(1, "rgba(255, 255, 255, 0)");
+          cachedTouchLeftActive = ctx.createLinearGradient(0, 0, TOUCH_EDGE_W, 0);
+          cachedTouchLeftActive.addColorStop(0, "rgba(255, 210, 80, 0.28)");
+          cachedTouchLeftActive.addColorStop(1, "rgba(255, 255, 255, 0)");
+          const rx0 = CANVAS_W - TOUCH_EDGE_W;
+          cachedTouchRightIdle = ctx.createLinearGradient(CANVAS_W, 0, rx0, 0);
+          cachedTouchRightIdle.addColorStop(0, "rgba(255, 255, 255, 0.11)");
+          cachedTouchRightIdle.addColorStop(1, "rgba(255, 255, 255, 0)");
+          cachedTouchRightActive = ctx.createLinearGradient(CANVAS_W, 0, rx0, 0);
+          cachedTouchRightActive.addColorStop(0, "rgba(255, 210, 80, 0.28)");
+          cachedTouchRightActive.addColorStop(1, "rgba(255, 255, 255, 0)");
+        }
+
         // Left 15% edge movement zone
         ctx.save();
-        const leftGrad = ctx.createLinearGradient(0, 0, TOUCH_EDGE_W, 0);
-        leftGrad.addColorStop(0, leftHeld ? "rgba(255, 210, 80, 0.28)" : "rgba(255, 255, 255, 0.11)");
-        leftGrad.addColorStop(1, "rgba(255, 255, 255, 0)");
-        ctx.fillStyle = leftGrad;
+        ctx.fillStyle = leftHeld ? cachedTouchLeftActive : cachedTouchLeftIdle;
         ctx.fillRect(0, 0, TOUCH_EDGE_W, CANVAS_H);
         ctx.strokeStyle = leftHeld ? "rgba(255, 215, 95, 0.5)" : "rgba(255, 255, 255, 0.18)";
         ctx.lineWidth = 1.5;
@@ -6915,10 +6980,7 @@
         // Right 15% edge movement zone
         ctx.save();
         const rxStart = CANVAS_W - TOUCH_EDGE_W;
-        const rightGrad = ctx.createLinearGradient(CANVAS_W, 0, rxStart, 0);
-        rightGrad.addColorStop(0, rightHeld ? "rgba(255, 210, 80, 0.28)" : "rgba(255, 255, 255, 0.11)");
-        rightGrad.addColorStop(1, "rgba(255, 255, 255, 0)");
-        ctx.fillStyle = rightGrad;
+        ctx.fillStyle = rightHeld ? cachedTouchRightActive : cachedTouchRightIdle;
         ctx.fillRect(rxStart, 0, TOUCH_EDGE_W, CANVAS_H);
         ctx.strokeStyle = rightHeld ? "rgba(255, 215, 95, 0.5)" : "rgba(255, 255, 255, 0.18)";
         ctx.lineWidth = 1.5;
@@ -8098,7 +8160,10 @@
           else drawOrk(ctx, o);
         };
 
+        const orkViewLeft = camera.x - 160;
+        const orkViewRight = camera.x + CANVAS_W + 160;
         const renderOrkClipped = (o) => {
+          if (o.x + o.w < orkViewLeft || o.x > orkViewRight) return;
           if (o.emerging) {
             ctx.save();
             ctx.beginPath();
