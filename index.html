@@ -74,13 +74,10 @@
       const MELEE_DAMAGE = 1;
       const MELEE_KNOCKBACK = 250;
 
-      // Special 1: Dash (Shift)
+      // Special 1: Dash (Shift) — pure dodge past enemies & bullets
       const DASH_DURATION = 0.25;
       const DASH_SPEED = 900;
-      const DASH_COOLDOWN = 2.5;
-      const DASH_DAMAGE = 2;
-      const DASH_KNOCKBACK = 460;
-      const DASH_POP_VY = -240;
+      const DASH_COOLDOWN = +(2.5 / 1.5).toFixed(2); // 1.67s (50% faster recharge)
 
       // Special 2: Inferno AOE (Enter)
       const INFERNO_RADIUS = 180;
@@ -711,6 +708,7 @@
           h: PLAYER_H,
           vx: 0,
           vy: 0,
+          onGround: true,
           facing: 1, // 1 = right, -1 = left
           hp: PLAYER_MAX_HP,
           maxHp: PLAYER_MAX_HP,
@@ -1726,6 +1724,8 @@
         player.h = PLAYER_TANK_H;
         player.x = Math.max(0, Math.min(WORLD_WIDTH - player.w, pcx - player.w * 0.5));
         player.y = GROUND_Y - player.h;
+        player.vy = 0;
+        player.onGround = true;
         player.meleeTimer = 0;
         player.dashTimer = 0;
       }
@@ -1735,8 +1735,12 @@
         player.w = PLAYER_W;
         player.h = PLAYER_H;
         player.x = Math.max(0, Math.min(WORLD_WIDTH - player.w, pcx - player.w * 0.5));
-        player.y = GROUND_Y - player.h;
-        player.invulnTimer = Math.max(player.invulnTimer, 0.8);
+        player.y = GROUND_Y - player.h - 14;
+        player.vx = player.facing * 165;
+        player.vy = -420;
+        player.onGround = false;
+        player.invulnTimer = Math.max(player.invulnTimer, 0.9);
+        SFX.play("dash", 0.55);
         for (let i = 0; i < 10; i++) {
           spawnParticle({
             x: pcx + (Math.random() - 0.5) * 60,
@@ -1795,7 +1799,7 @@
         }
 
         if (player.dashTimer > 0) {
-          // Active Dash: no other input, invulnerable, damages overlapped Orks once
+          // Active Dash: invulnerable, dashes past enemies and dodges bullets (no damage)
           player.dashTimer = Math.max(0, player.dashTimer - dt);
           player.vx = player.dashDir * DASH_SPEED;
           player.x += player.vx * dt;
@@ -1819,15 +1823,6 @@
             });
           }
 
-          // Dash collision damage
-          for (const o of orks) {
-            if (o.dying || player.dashHitIds.has(o.id)) continue;
-            if (rectsOverlap(player.x - 4, player.y, player.w + 8, player.h, o.x, o.y, o.w, o.h)) {
-              player.dashHitIds.add(o.id);
-              damageOrk(o, DASH_DAMAGE, player.dashDir * DASH_KNOCKBACK, DASH_POP_VY, "dash");
-            }
-          }
-
           if (player.dashTimer === 0) {
             player.vx *= 0.25;
           }
@@ -1836,9 +1831,10 @@
 
         const usePad = activeInputMode === "gamepad";
 
-        // Trigger Special 1: Dash (Shift / A or B) — disabled while inside Tank
+        // Trigger Special 1: Dash (Shift / A or B) — disabled while inside Tank or mid-air
         if (
           player.tankTimer <= 0 &&
+          player.onGround &&
           (usePad ? gamepad.wasPressed("dash") : input.wasPressed("ShiftLeft", "ShiftRight")) &&
           player.dashCooldown <= 0
         ) {
@@ -2035,20 +2031,62 @@
 
         const baseSpeed = player.tankTimer > 0 ? PLAYER_TANK_SPEED : PLAYER_SPEED;
         const speedMult = player.meleeTimer > 0 && player.tankTimer <= 0 ? 0.5 : 1.0;
-        if (moveDir !== 0) {
-          player.facing = moveDir;
-          player.vx = moveDir * baseSpeed * speedMult;
+        if (player.onGround) {
+          if (moveDir !== 0) {
+            player.facing = moveDir;
+            player.vx = moveDir * baseSpeed * speedMult;
+          } else {
+            // Friction decay for knockback
+            player.vx *= Math.pow(0.001, dt);
+            if (Math.abs(player.vx) < 2) player.vx = 0;
+          }
         } else {
-          // Friction decay for knockback
-          player.vx *= Math.pow(0.001, dt);
-          if (Math.abs(player.vx) < 2) player.vx = 0;
+          // Gentle air steering during tank-exit arc
+          if (moveDir !== 0) {
+            player.facing = moveDir;
+            player.vx += moveDir * 420 * dt;
+            if (player.vx > PLAYER_SPEED) player.vx = PLAYER_SPEED;
+            if (player.vx < -PLAYER_SPEED) player.vx = -PLAYER_SPEED;
+          } else {
+            player.vx *= Math.pow(0.85, dt);
+          }
         }
 
         const prevX = player.x;
         player.x += player.vx * dt;
         player.x = Math.max(0, Math.min(WORLD_WIDTH - player.w, player.x));
-        player.walkDist += Math.abs(player.x - prevX);
-        player.y = GROUND_Y - player.h;
+        if (player.onGround) {
+          player.walkDist += Math.abs(player.x - prevX);
+        }
+
+        if (!player.onGround) {
+          player.vy += GRAVITY * dt;
+          player.y += player.vy * dt;
+          if (player.y + player.h >= GROUND_Y) {
+            player.y = GROUND_Y - player.h;
+            player.vy = 0;
+            player.onGround = true;
+            const pcx = player.x + player.w * 0.5;
+            for (let i = 0; i < 5; i++) {
+              const side = i % 2 === 0 ? -1 : 1;
+              spawnParticle({
+                x: pcx + side * (6 + Math.random() * 14),
+                y: GROUND_Y - 2,
+                vx: side * (35 + Math.random() * 75),
+                vy: -20 - Math.random() * 45,
+                life: 0.28 + Math.random() * 0.16,
+                size: 5 + Math.random() * 4,
+                endSize: 13,
+                color: i % 2 === 0 ? "#7a6855" : "#5e544b",
+                gravity: 160,
+                drag: 0.92,
+                alpha: 0.65
+              });
+            }
+          }
+        } else {
+          player.y = GROUND_Y - player.h;
+        }
 
         // Player driving tank runs over grounded Gretchin and flattens them
         if (player.tankTimer > 0) {
@@ -3339,11 +3377,12 @@
           return;
         }
 
-        // Ground shadow
+        // Ground shadow (scales down gently while airborne after exiting tank)
+        const shadowHeightFactor = Math.max(0.35, 1 - (GROUND_Y - (p.y + p.h)) / 220);
         ctx.save();
-        ctx.fillStyle = "rgba(0,0,0,0.45)";
+        ctx.fillStyle = `rgba(0,0,0,${0.45 * shadowHeightFactor})`;
         ctx.beginPath();
-        ctx.ellipse(cx, GROUND_Y + 2, 22, 6, 0, 0, Math.PI * 2);
+        ctx.ellipse(cx, GROUND_Y + 2, 22 * shadowHeightFactor, 6 * shadowHeightFactor, 0, 0, Math.PI * 2);
         ctx.fill();
         ctx.restore();
 
@@ -6073,13 +6112,13 @@
         const kbControls = [
           { key: "A / D  ← / →", label: "Move" },
           { key: "SPACE", label: "Attack / Fire" },
-          { key: "SHIFT", label: "Dashing Attack" },
+          { key: "SHIFT", label: "Dash / Dodge" },
           { key: "ENTER", label: ch.special.titleLabel }
         ];
         const padControls = [
           { key: "STICK / D-PAD", label: "Move" },
           { key: "LB / RB / LT / RT", label: "Attack / Fire" },
-          { key: "A / B", label: "Dashing Attack" },
+          { key: "A / B", label: "Dash / Dodge" },
           { key: "X / Y", label: ch.special.titleLabel }
         ];
 
