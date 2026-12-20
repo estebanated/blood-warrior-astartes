@@ -198,13 +198,32 @@
         { name: "LEVEL 1", maxAlive: 12, bigOrkChance: 0,    tankChance: 0,                 gretchinChance: 0 },
         { name: "LEVEL 2", maxAlive: 16, bigOrkChance: 0.2,  tankChance: 0,                 gretchinChance: 0 },
         { name: "LEVEL 3", maxAlive: 20, bigOrkChance: 0.2,  tankChance: TANK_SPAWN_CHANCE, gretchinChance: 0 },
-        { name: "LEVEL 4", maxAlive: 22, bigOrkChance: 0.18, tankChance: TANK_SPAWN_CHANCE, gretchinChance: 0.35 }
+        { name: "LEVEL 4", maxAlive: 22, bigOrkChance: 0.18, tankChance: TANK_SPAWN_CHANCE, gretchinChance: 0.35 },
+        { name: "LEVEL 5", maxAlive: 24, bigOrkChance: 0.2,  tankChance: TANK_SPAWN_CHANCE, gretchinChance: 0.35, hasBoss: true }
       ];
       const LEVELS = LEVEL_DEFS.map((def, idx) => ({
         ...def,
         total: Math.round(LEVEL_BASE_ENEMIES * Math.pow(LEVEL_ENEMY_MULTIPLIER, idx))
       }));
-      // Totals: L1=20, L2=30, L3=45, L4=68
+      // Totals: L1=20, L2=30, L3=45, L4=68, L5=101 (+ Tau Commander Boss)
+
+      // Tau Commander final boss tuning (Level 5)
+      const BOSS_W = 136;
+      const BOSS_H = 250;
+      const BOSS_MAX_HP = 120;
+      const BOSS_SPEED = 58;
+      const BOSS_STOMP_DAMAGE = 2;
+      const BOSS_ORB_DAMAGE = 2;
+      const BOSS_ORB_SPEED = 210;
+      const BOSS_DEFLECT_DAMAGE = 25;
+      const BOSS_MISSILE_DAMAGE = 2;
+      const BOSS_MISSILE_AOE_R = 56;
+      const BOSS_SWORD_DAMAGE = 2;
+      const BOSS_BOLTER_DAMAGE = 2;
+      const BOSS_MELTA_DAMAGE = 8;
+      const BOSS_SPECIAL_DAMAGE = 12;
+      const BOSS_TANK_DAMAGE = 14;
+      const BOSS_POWER_SWORD_DELAY = 12.0;
 
       // Spawner tuning
       const INITIAL_ORK_COUNT = 3;
@@ -727,6 +746,8 @@
           if (gameState === STATE.TITLE) {
             if (typeof isOnGeneSeed === "function" && isOnGeneSeed(x, y)) {
               cycleChapter();
+            } else if (typeof isOnSecretBoss === "function" && isOnSecretBoss(x, y)) {
+              startBossDirectly();
             } else if (x < 170 && y > CANVAS_H - 70) {
               SFX.toggleMute();
             } else if (wasTouchBefore && touchConnectGrace <= 0) {
@@ -943,6 +964,13 @@
       let floatingTexts = [];
       let spawner = null;
       let nextOrkId = 1;
+      let boss = null;
+      let bossOrbs = [];
+      let bossMissiles = [];
+      let bossSpawned = false;
+      let bossCheckpoint = false;
+      let powerSwordDropped = false;
+      let bossElapsed = 0;
 
       // ============================================================
       // ENTITIES
@@ -987,6 +1015,7 @@
           tankExhaustTimer: 0,
           weapon: "sword",
           weaponAmmo: 0,
+          hasPowerSword: false,
           muzzleFlashTimer: 0
         };
       }
@@ -1590,6 +1619,15 @@
         floatingTexts = [];
         nextOrkId = 1;
         levelBannerTimer = 1.5;
+        boss = null;
+        bossOrbs = [];
+        bossMissiles = [];
+        bossSpawned = false;
+        powerSwordDropped = false;
+        bossElapsed = 0;
+        if (currentLevel < LEVELS.length - 1) {
+          bossCheckpoint = false;
+        }
 
         camera.x = Math.max(0, Math.min(WORLD_WIDTH - CANVAS_W, player.x + player.w * 0.5 - CANVAS_W * 0.5));
         camera.shakeTime = 0;
@@ -2005,6 +2043,569 @@
         }
       }
 
+      function getBossCockpitAim(mx, my) {
+        if (!boss || boss.dying) return null;
+        const bcx = boss.x + boss.w * 0.5;
+        const bcy = boss.y + boss.h * 0.34;
+        const dx = bcx - mx;
+        const dy = bcy - my;
+        const dist = Math.hypot(dx, dy);
+        if (dist > 680 || dist < 1) return null;
+        return { dx, dy, dist, angle: Math.atan2(dy, dx), bcx, bcy };
+      }
+
+      function spawnTauBoss() {
+        bossSpawned = true;
+        bossCheckpoint = true;
+        powerSwordDropped = false;
+        bossElapsed = 0;
+        bossOrbs = [];
+        bossMissiles = [];
+        const pcx = player.x + player.w * 0.5;
+        let bx = pcx + 260;
+        if (bx + BOSS_W > WORLD_WIDTH - 120) {
+          bx = pcx - 260 - BOSS_W;
+        }
+        bx = Math.max(160, Math.min(WORLD_WIDTH - BOSS_W - 160, bx));
+        boss = {
+          x: bx,
+          y: GROUND_Y - BOSS_H,
+          w: BOSS_W,
+          h: BOSS_H,
+          hp: BOSS_MAX_HP,
+          maxHp: BOSS_MAX_HP,
+          facing: bx + BOSS_W * 0.5 >= pcx ? -1 : 1,
+          walkDist: 0,
+          patrolDir: -1,
+          patrolTimer: 2.4,
+          state: "walk",
+          stateTimer: 0,
+          stompCooldown: 2.0,
+          orbCooldown: 3.4,
+          missileCooldown: 5.5,
+          orbShotsLeft: 0,
+          orbShotDelay: 0,
+          hitFlash: 0,
+          stompFootLift: 0,
+          stompHitDone: false,
+          dying: false,
+          deathTimer: 0,
+          deadDone: false
+        };
+        camera.addShake(0.45, 11);
+        SFX.play("tank_aoe", 0.9);
+        spawnFloatingText(bx + BOSS_W * 0.5, boss.y + 12, "TAU COMMANDER APPROACHES!", "#ff8866");
+      }
+
+      function startBossDirectly() {
+        geneSeedHovered = false;
+        secretBossHovered = false;
+        canvas.style.cursor = "default";
+        startLevel(LEVELS.length - 1);
+        orks = [];
+        trapdoors = [];
+        bullets = [];
+        spawner.spawned = spawner.total;
+        spawner.killed = spawner.total;
+        levelBannerTimer = 0;
+        gameState = STATE.PLAYING;
+        spawnTauBoss();
+      }
+
+      function damageBoss(amount, hitX, hitY, source = "melee") {
+        if (!boss || boss.dying) return;
+        boss.hp = Math.max(0, boss.hp - amount);
+        boss.hitFlash = 0.14;
+        const bcx = boss.x + boss.w * 0.5;
+        const dir = hitX >= bcx ? 1 : -1;
+        spawnHitSparks(hitX, hitY, dir, source === "deflect" ? 18 : 8, source === "deflect");
+        if (source === "deflect") {
+          SFX.play("tank_aoe", 0.85);
+          camera.addShake(0.32, 10);
+          spawnFloatingText(hitX, hitY - 24, `MASSIVE HIT! -${amount}`, "#ffe066");
+          shockwaves.push({
+            x: hitX,
+            y: hitY,
+            radius: 16,
+            maxRadius: 110,
+            life: 0.34,
+            maxLife: 0.34,
+            outerRgb: "120, 240, 255",
+            innerRgb: "255, 224, 90"
+          });
+        } else if (source === "tankShell" || source === "melta" || source === "inferno" || source === "spin" || source === "deathwing") {
+          SFX.play("hit", 0.9);
+          camera.addShake(0.14, 5.5);
+          spawnFloatingText(hitX, hitY - 18, `-${amount}`, source === "melta" || source === "deathwing" ? "#7ef4ff" : "#ffcf40");
+        } else {
+          SFX.play("hit", 0.65);
+          camera.addShake(0.05, 2.2);
+          spawnFloatingText(hitX, hitY - 14, `-${amount}`, "#f0f0ea");
+        }
+
+        if (boss.hp <= 0) {
+          boss.dying = true;
+          boss.deathTimer = 0;
+          bossOrbs = [];
+          bossMissiles = [];
+          camera.addShake(0.6, 14);
+          SFX.play("tank_aoe", 1.0);
+          spawnFloatingText(bcx, boss.y + 40, "COMMANDER DESTROYED!", "#ffd24d");
+        }
+      }
+
+      function updateBoss(dt) {
+        if (!boss) return;
+        const bcx = boss.x + boss.w * 0.5;
+        const pcx = player.x + player.w * 0.5;
+        const distX = pcx - bcx;
+        const absDist = Math.abs(distX);
+
+        if (boss.hitFlash > 0) boss.hitFlash = Math.max(0, boss.hitFlash - dt);
+
+        if (boss.dying) {
+          boss.deathTimer += dt;
+          if (Math.random() < 0.45) {
+            const ex = boss.x + Math.random() * boss.w;
+            const ey = boss.y + Math.random() * boss.h;
+            shockwaves.push({
+              x: ex,
+              y: ey,
+              radius: 8,
+              maxRadius: 55 + Math.random() * 45,
+              life: 0.28,
+              maxLife: 0.28,
+              outerRgb: Math.random() < 0.4 ? "100, 235, 255" : "255, 165, 45",
+              innerRgb: "255, 80, 20"
+            });
+            const burstColors = ["#f0f0ea", "#a83b2c", "#38e8ff", "#ffaa22"];
+            for (let k = 0; k < 6; k++) {
+              spawnParticle({
+                x: ex,
+                y: ey,
+                vx: (Math.random() - 0.5) * 320,
+                vy: -80 - Math.random() * 240,
+                life: 0.45 + Math.random() * 0.4,
+                size: 6 + Math.random() * 7,
+                endSize: 1.5,
+                color: burstColors[(k + Math.floor(Math.random() * 4)) % burstColors.length],
+                gravity: 300,
+                drag: 0.94,
+                alpha: 0.95
+              });
+            }
+          }
+          if (boss.deathTimer >= 1.3 && !boss.deadDone) {
+            boss.deadDone = true;
+            // Final boss wreckage burst
+            for (let g = 0; g < 18; g++) {
+              pushGib({
+                x: bcx + (Math.random() - 0.5) * boss.w * 0.8,
+                y: boss.y + Math.random() * boss.h * 0.8,
+                vx: (Math.random() - 0.5) * 600,
+                vy: -(250 + Math.random() * 420),
+                rot: Math.random() * Math.PI * 2,
+                vrot: (Math.random() * 2 - 1) * 14,
+                w: 18 + Math.random() * 22,
+                h: 12 + Math.random() * 14,
+                color: g % 4 === 0 ? "#a83b2c" : g % 2 === 0 ? "#f0f0ea" : "#44494f",
+                detail: "plate",
+                glowRgb: g % 3 === 0 ? "90, 215, 255" : "255, 165, 45",
+                life: 3.0,
+                maxLife: 3.0,
+                bounces: 0
+              });
+            }
+            shockwaves.push({
+              x: bcx,
+              y: boss.y + boss.h * 0.5,
+              radius: 20,
+              maxRadius: 280,
+              life: 0.55,
+              maxLife: 0.55,
+              outerRgb: "110, 240, 255",
+              innerRgb: "255, 180, 60"
+            });
+            camera.addShake(0.65, 16);
+            SFX.play("victory");
+            gameState = STATE.VICTORY;
+          }
+          return;
+        }
+
+        // Mid-battle Power Sword drop right in the middle of the current screen
+        bossElapsed += dt;
+        if (
+          !powerSwordDropped &&
+          !player.hasPowerSword &&
+          (bossElapsed >= BOSS_POWER_SWORD_DELAY || boss.hp <= boss.maxHp * 0.88)
+        ) {
+          powerSwordDropped = true;
+          const dropX = Math.max(40, Math.min(WORLD_WIDTH - ITEM_SIZE - 40, camera.x + CANVAS_W * 0.5 - ITEM_SIZE * 0.5));
+          spawnItem("powerSword", dropX);
+          spawnFloatingText(dropX + ITEM_SIZE * 0.5, 150, "POWER SWORD INBOUND!", "#7ef4ff");
+          SFX.play("pickup_powerup", 0.85);
+        }
+
+        // Cooldowns
+        if (boss.stompCooldown > 0) boss.stompCooldown = Math.max(0, boss.stompCooldown - dt);
+        if (boss.orbCooldown > 0) boss.orbCooldown = Math.max(0, boss.orbCooldown - dt);
+        if (boss.missileCooldown > 0) boss.missileCooldown = Math.max(0, boss.missileCooldown - dt);
+
+        const onScreen = bcx > camera.x + 20 && bcx < camera.x + CANVAS_W - 20;
+
+        if (boss.state === "walk") {
+          boss.facing = distX >= 0 ? 1 : -1;
+          boss.patrolTimer -= dt;
+          if (absDist > 380) {
+            boss.patrolDir = boss.facing;
+          } else if (boss.patrolTimer <= 0) {
+            boss.patrolDir = -boss.patrolDir;
+            boss.patrolTimer = 2.2 + Math.random() * 1.6;
+          }
+          const step = boss.patrolDir * BOSS_SPEED * dt;
+          boss.x = Math.max(100, Math.min(WORLD_WIDTH - boss.w - 100, boss.x + step));
+          if (boss.x <= 102) boss.patrolDir = 1;
+          if (boss.x >= WORLD_WIDTH - boss.w - 102) boss.patrolDir = -1;
+          boss.walkDist += Math.abs(step);
+
+          // Ability 1: Stomp contact damage while walking into player
+          const footOverlap = rectsOverlap(
+            boss.x + 10, GROUND_Y - 52, boss.w - 20, 52,
+            player.x, player.y, player.w, player.h
+          );
+          if (footOverlap && boss.stompCooldown <= 0.3 && player.invulnTimer <= 0 && player.dashTimer <= 0) {
+            damagePlayer(BOSS_STOMP_DAMAGE, bcx);
+            boss.stompCooldown = 1.6;
+          }
+
+          // State transitions
+          if (absDist < 125 && boss.stompCooldown <= 0) {
+            boss.state = "stompWindup";
+            boss.stateTimer = 0.55;
+            boss.stompHitDone = false;
+          } else if (boss.orbCooldown <= 0 && onScreen) {
+            boss.state = "orbCharge";
+            boss.stateTimer = 0.45;
+            boss.orbShotsLeft = 2;
+            boss.orbShotDelay = 0;
+          } else if (boss.missileCooldown <= 0 && onScreen) {
+            boss.state = "missileLaunch";
+            boss.stateTimer = 0.55;
+            // Launch 4 missiles straight up past the top edge of the screen
+            const spreadOffsets = [0, -170, 170, Math.random() < 0.5 ? -260 : 260];
+            for (let m = 0; m < 4; m++) {
+              const podOffset = (m < 2 ? -32 : 32) + (m % 2 === 0 ? -8 : 8);
+              const tx = Math.max(
+                Math.max(80, camera.x + 60),
+                Math.min(Math.min(WORLD_WIDTH - 80, camera.x + CANVAS_W - 60), pcx + spreadOffsets[m] + (Math.random() - 0.5) * 35)
+              );
+              bossMissiles.push({
+                x: bcx + podOffset,
+                y: boss.y + 38,
+                vy: -820 - m * 40,
+                phase: "ascending",
+                warnTimer: 1.15 + m * 0.22,
+                maxWarn: 1.15 + m * 0.22,
+                targetX: tx,
+                smokeTimer: 0
+              });
+            }
+            SFX.play("tank_fire", 0.75);
+            camera.addShake(0.12, 4);
+            spawnFloatingText(bcx, boss.y - 12, "INCOMING MISSILES!", "#ff5544");
+          }
+        } else if (boss.state === "stompWindup") {
+          boss.stateTimer -= dt;
+          boss.stompFootLift = Math.min(1, 1 - boss.stateTimer / 0.55);
+          if (boss.stateTimer <= 0) {
+            boss.state = "stompSlam";
+            boss.stateTimer = 0.3;
+            boss.stompFootLift = 0;
+            SFX.play("tank_aoe", 0.75);
+            camera.addShake(0.28, 9);
+            const stompX = bcx + boss.facing * 26;
+            shockwaves.push({
+              x: stompX,
+              y: GROUND_Y - 4,
+              radius: 14,
+              maxRadius: 118,
+              life: 0.32,
+              maxLife: 0.32,
+              outerRgb: "255, 165, 60",
+              innerRgb: "220, 80, 30"
+            });
+            for (let d = 0; d < 16; d++) {
+              const side = d % 2 === 0 ? -1 : 1;
+              spawnParticle({
+                x: stompX + side * (12 + Math.random() * 44),
+                y: GROUND_Y - 4,
+                vx: side * (90 + Math.random() * 180),
+                vy: -30 - Math.random() * 90,
+                life: 0.4 + Math.random() * 0.3,
+                size: 8 + Math.random() * 7,
+                endSize: 24,
+                color: d % 2 === 0 ? "#857463" : "#594a3c",
+                gravity: -20,
+                drag: 0.92,
+                alpha: 0.7
+              });
+            }
+            if (!boss.stompHitDone) {
+              boss.stompHitDone = true;
+              const hit = rectsOverlap(
+                boss.x - 24, GROUND_Y - 64, boss.w + 48, 64,
+                player.x, player.y, player.w, player.h
+              );
+              if (hit) {
+                if (player.hasPowerSword && player.weapon === "sword" && player.meleeTimer > 0) {
+                  SFX.play("parry");
+                  spawnFloatingText(player.x + player.w * 0.5, player.y - 20, "PARRY!", "#7ef4ff");
+                  spawnHitSparks(player.x + player.w * 0.5, player.y + 18, -boss.facing, 12, true);
+                } else {
+                  damagePlayer(BOSS_STOMP_DAMAGE, stompX);
+                }
+              }
+            }
+          }
+        } else if (boss.state === "stompSlam") {
+          boss.stateTimer -= dt;
+          if (boss.stateTimer <= 0) {
+            boss.state = "walk";
+            boss.stompCooldown = 2.6;
+          }
+        } else if (boss.state === "orbCharge") {
+          boss.facing = distX >= 0 ? 1 : -1;
+          boss.stateTimer -= dt;
+          if (boss.stateTimer <= 0) {
+            if (boss.orbShotsLeft > 0) {
+              boss.orbShotDelay -= dt;
+              if (boss.orbShotDelay <= 0) {
+                const shotIdx = 2 - boss.orbShotsLeft;
+                const muzzleX = bcx + boss.facing * 72;
+                const muzzleY = boss.y + 128 + shotIdx * 10;
+                bossOrbs.push({
+                  x: muzzleX,
+                  y: muzzleY,
+                  baseY: muzzleY,
+                  targetY: GROUND_Y - 38,
+                  vx: boss.facing * BOSS_ORB_SPEED,
+                  vy: 0,
+                  age: 0,
+                  phase: shotIdx * Math.PI,
+                  r: 15,
+                  deflected: false,
+                  life: 5.5
+                });
+                SFX.play("melta", 0.55);
+                camera.addShake(0.06, 2.5);
+                boss.orbShotsLeft--;
+                boss.orbShotDelay = 0.38;
+              }
+            } else {
+              boss.state = "walk";
+              boss.orbCooldown = 4.6 + Math.random() * 1.4;
+            }
+          }
+        } else if (boss.state === "missileLaunch") {
+          boss.stateTimer -= dt;
+          if (boss.stateTimer <= 0) {
+            boss.state = "walk";
+            boss.missileCooldown = 7.0 + Math.random() * 1.8;
+          }
+        }
+      }
+
+      function updateBossOrbs(dt) {
+        const powerSwingActive =
+          player &&
+          player.hasPowerSword &&
+          player.weapon === "sword" &&
+          player.meleeTimer > 0 &&
+          player.tankTimer <= 0;
+        const parryBox = powerSwingActive
+          ? {
+              x: player.facing === 1 ? player.x + 8 : player.x - MELEE_RANGE_W - 14,
+              y: player.y - 18,
+              w: MELEE_RANGE_W + 46,
+              h: player.h + 36
+            }
+          : null;
+
+        for (let i = bossOrbs.length - 1; i >= 0; i--) {
+          const orb = bossOrbs[i];
+          orb.life -= dt;
+          orb.age += dt;
+          if (orb.life <= 0 || orb.x < -80 || orb.x > WORLD_WIDTH + 80) {
+            bossOrbs.splice(i, 1);
+            continue;
+          }
+
+          if (orb.deflected) {
+            orb.x += orb.vx * dt;
+            orb.y += orb.vy * dt;
+            if (Math.random() < 0.7) {
+              spawnParticle({
+                x: orb.x,
+                y: orb.y,
+                vx: (Math.random() - 0.5) * 40,
+                vy: (Math.random() - 0.5) * 40,
+                life: 0.2,
+                size: 8,
+                endSize: 1,
+                color: Math.random() < 0.5 ? "#ffe066" : "#7ef4ff",
+                alpha: 0.9
+              });
+            }
+            if (boss && !boss.dying && rectsOverlap(orb.x - orb.r, orb.y - orb.r, orb.r * 2, orb.r * 2, boss.x, boss.y, boss.w, boss.h)) {
+              damageBoss(BOSS_DEFLECT_DAMAGE, orb.x, orb.y, "deflect");
+              bossOrbs.splice(i, 1);
+            }
+            continue;
+          }
+
+          // Slow-moving and swaying energy orb
+          orb.x += orb.vx * dt;
+          orb.baseY += (orb.targetY - orb.baseY) * Math.min(1, dt * 1.9);
+          orb.y = orb.baseY + Math.sin(orb.age * 6.5 + orb.phase) * 26;
+
+          // Power Sword deflection straight back at the boss!
+          if (
+            parryBox &&
+            boss &&
+            !boss.dying &&
+            rectsOverlap(orb.x - orb.r, orb.y - orb.r, orb.r * 2, orb.r * 2, parryBox.x, parryBox.y, parryBox.w, parryBox.h)
+          ) {
+            orb.deflected = true;
+            orb.life = 3.0;
+            const tx = boss.x + boss.w * 0.5;
+            const ty = boss.y + boss.h * 0.36;
+            const d = Math.hypot(tx - orb.x, ty - orb.y) || 1;
+            const speed = 660;
+            orb.vx = ((tx - orb.x) / d) * speed;
+            orb.vy = ((ty - orb.y) / d) * speed;
+            SFX.play("parry");
+            camera.addShake(0.12, 4.5);
+            spawnFloatingText(orb.x, orb.y - 18, "DEFLECTED!", "#ffe066");
+            shockwaves.push({
+              x: orb.x,
+              y: orb.y,
+              radius: 8,
+              maxRadius: 48,
+              life: 0.2,
+              maxLife: 0.2,
+              outerRgb: "255, 224, 90",
+              innerRgb: "120, 240, 255"
+            });
+            continue;
+          }
+
+          // Dash dodges orbs
+          if (player.dashTimer > 0) continue;
+
+          // Player hit check
+          if (rectsOverlap(orb.x - orb.r * 0.75, orb.y - orb.r * 0.75, orb.r * 1.5, orb.r * 1.5, player.x, player.y, player.w, player.h)) {
+            spawnHitSparks(orb.x, orb.y, Math.sign(orb.vx) || 1, 10, false);
+            damagePlayer(BOSS_ORB_DAMAGE, orb.x);
+            bossOrbs.splice(i, 1);
+          }
+        }
+      }
+
+      function updateBossMissiles(dt) {
+        for (let i = bossMissiles.length - 1; i >= 0; i--) {
+          const m = bossMissiles[i];
+          if (m.phase === "ascending") {
+            m.y += m.vy * dt;
+            m.smokeTimer -= dt;
+            if (m.smokeTimer <= 0) {
+              m.smokeTimer = 0.03;
+              spawnParticle({
+                x: m.x + (Math.random() - 0.5) * 6,
+                y: m.y + 12,
+                vx: (Math.random() - 0.5) * 30,
+                vy: 50,
+                life: 0.32,
+                size: 5,
+                endSize: 14,
+                color: Math.random() < 0.35 ? "#ffaa33" : "#d9d4cc",
+                alpha: 0.7
+              });
+            }
+            if (m.y < -45) {
+              m.phase = "warning";
+              m.x = m.targetX;
+            }
+          } else if (m.phase === "warning") {
+            m.warnTimer -= dt;
+            if (m.warnTimer <= 0) {
+              m.phase = "descending";
+              m.x = m.targetX;
+              m.y = -35;
+              m.vy = 920;
+            }
+          } else if (m.phase === "descending") {
+            m.y += m.vy * dt;
+            m.smokeTimer -= dt;
+            if (m.smokeTimer <= 0) {
+              m.smokeTimer = 0.025;
+              spawnParticle({
+                x: m.x + (Math.random() - 0.5) * 5,
+                y: m.y - 12,
+                vx: (Math.random() - 0.5) * 28,
+                vy: -40,
+                life: 0.25,
+                size: 5,
+                endSize: 12,
+                color: Math.random() < 0.5 ? "#ff6a22" : "#ffd040",
+                alpha: 0.85
+              });
+            }
+            if (m.y >= GROUND_Y - 6) {
+              // Small AOE blast
+              shockwaves.push({
+                x: m.x,
+                y: GROUND_Y - 6,
+                radius: 8,
+                maxRadius: BOSS_MISSILE_AOE_R,
+                life: 0.28,
+                maxLife: 0.28,
+                outerRgb: "255, 110, 30",
+                innerRgb: "255, 220, 80"
+              });
+              for (let k = 0; k < 18; k++) {
+                const ang = Math.random() * Math.PI;
+                const spd = 80 + Math.random() * 200;
+                spawnParticle({
+                  x: m.x + (Math.random() - 0.5) * 22,
+                  y: GROUND_Y - 4,
+                  vx: Math.cos(ang) * spd * (Math.random() < 0.5 ? -1 : 1),
+                  vy: -Math.sin(ang) * spd,
+                  life: 0.28 + Math.random() * 0.22,
+                  size: 5 + Math.random() * 5,
+                  endSize: 1,
+                  color: k % 2 === 0 ? "#ff6a1a" : "#ffe066",
+                  gravity: 220,
+                  drag: 0.92,
+                  alpha: 0.95
+                });
+              }
+              camera.addShake(0.14, 5.5);
+              SFX.play("tank_aoe", 0.65);
+
+              if (player.dashTimer <= 0) {
+                const pcx = player.x + player.w * 0.5;
+                const pcy = player.y + player.h * 0.5;
+                if (Math.hypot(pcx - m.x, pcy - (GROUND_Y - 20)) <= BOSS_MISSILE_AOE_R + 14) {
+                  damagePlayer(BOSS_MISSILE_DAMAGE, m.x);
+                }
+              }
+              bossMissiles.splice(i, 1);
+            }
+          }
+        }
+      }
+
       function updatePlayerMelee(dt) {
         if (player.meleeTimer > 0) {
           const elapsed = MELEE_DURATION - player.meleeTimer;
@@ -2018,6 +2619,14 @@
               if (rectsOverlap(hx, hy, MELEE_RANGE_W, MELEE_RANGE_H, o.x, o.y, o.w, o.h)) {
                 player.meleeHitIds.add(o.id);
                 damageOrk(o, MELEE_DAMAGE, player.facing * MELEE_KNOCKBACK, -110, "melee");
+              }
+            }
+            // Slash at Tau Boss feet for small damage
+            if (boss && !boss.dying && !player.meleeHitIds.has("boss")) {
+              if (rectsOverlap(hx, hy, MELEE_RANGE_W, MELEE_RANGE_H, boss.x, boss.y, boss.w, boss.h)) {
+                player.meleeHitIds.add("boss");
+                const hitX = player.facing === 1 ? boss.x + 18 : boss.x + boss.w - 18;
+                damageBoss(BOSS_SWORD_DAMAGE, hitX, GROUND_Y - 38, "melee");
               }
             }
           }
@@ -2176,6 +2785,13 @@
               damageOrk(o, INFERNO_DAMAGE, dir * INFERNO_KNOCKBACK, INFERNO_POP_VY, sp.id);
             }
           }
+          if (boss && !boss.dying) {
+            const bcx = boss.x + boss.w * 0.5;
+            const dx = bcx - pcx;
+            if (Math.abs(dx) <= INFERNO_RADIUS + boss.w * 0.5) {
+              damageBoss(BOSS_SPECIAL_DAMAGE, bcx, boss.y + boss.h * 0.55, sp.id);
+            }
+          }
         }
 
         // Trigger primary attack (Space / Shoulder buttons / Tap screen): Tank shell / Bolter / Melta / Chainsword
@@ -2215,16 +2831,27 @@
             camera.addShake(0.08, 3);
             SFX.play("tank_fire");
           } else if (player.weapon === "bolter") {
-            const mx = player.x + (player.facing === 1 ? player.w + 14 : -14);
-            const my = player.y + 28;
+            let mx = player.x + (player.facing === 1 ? player.w + 14 : -14);
+            let my = player.y + 28;
+            let bvx = player.facing * BOLTER_SPEED;
+            let bvy = 0;
+            const aim = getBossCockpitAim(player.x + player.w * 0.5, my);
+            if (aim) {
+              player.facing = aim.dx >= 0 ? 1 : -1;
+              mx = player.x + (player.facing === 1 ? player.w + 10 : -10);
+              my = player.y + 20;
+              const d = Math.hypot(aim.bcx - mx, aim.bcy - my) || 1;
+              bvx = ((aim.bcx - mx) / d) * BOLTER_SPEED;
+              bvy = ((aim.bcy - my) / d) * BOLTER_SPEED;
+            }
             player.meleeCooldown = BOLTER_COOLDOWN;
             player.muzzleFlashTimer = 0.08;
             playerProjectiles.push({
               kind: "bolter",
               x: mx,
               y: my,
-              vx: player.facing * BOLTER_SPEED,
-              vy: 0,
+              vx: bvx,
+              vy: bvy,
               gravity: 0,
               life: 1.4,
               rx: 9,
@@ -2294,6 +2921,9 @@
               if (rectsOverlap(bx, by, bw, bh, o.x, o.y, o.w, o.h)) {
                 damageOrk(o, MELTA_DAMAGE, player.facing * 120, 0, "melta");
               }
+            }
+            if (boss && !boss.dying && rectsOverlap(bx, by, bw, bh, boss.x, boss.y, boss.w, boss.h)) {
+              damageBoss(BOSS_MELTA_DAMAGE, boss.x + boss.w * 0.5, boss.y + boss.h * 0.65, "melta");
             }
             player.weaponAmmo--;
             if (player.weaponAmmo <= 0) {
@@ -2981,6 +3611,13 @@
             damageOrk(o, PLAYER_TANK_DAMAGE, dir * 420, -280, "tankShell");
           }
         }
+        if (boss && !boss.dying) {
+          const bcx = boss.x + boss.w * 0.5;
+          const bcy = boss.y + boss.h * 0.72;
+          if (Math.hypot(bcx - x, bcy - y) <= PLAYER_TANK_AOE_RADIUS + boss.w * 0.55) {
+            damageBoss(BOSS_TANK_DAMAGE, bcx, Math.min(bcy, y), "tankShell");
+          }
+        }
       }
 
       function updatePlayerProjectiles(dt) {
@@ -3035,6 +3672,10 @@
                 break;
               }
             }
+            if (!hit && boss && !boss.dying && rectsOverlap(p.x - p.rx, p.y - p.ry, p.rx * 2, p.ry * 2, boss.x, boss.y, boss.w, boss.h)) {
+              detonatePlayerTankShell(p.x, p.y);
+              hit = true;
+            }
             if (hit) {
               playerProjectiles.splice(i, 1);
             }
@@ -3047,6 +3688,10 @@
                 hit = true;
                 break;
               }
+            }
+            if (!hit && boss && !boss.dying && rectsOverlap(p.x - p.rx, p.y - p.ry, p.rx * 2, p.ry * 2, boss.x, boss.y, boss.w, boss.h)) {
+              damageBoss(BOSS_BOLTER_DAMAGE, p.x, p.y, "bolter");
+              hit = true;
             }
             if (hit) {
               playerProjectiles.splice(i, 1);
@@ -3164,6 +3809,13 @@
               SFX.play("pickup_powerup");
               spawnFloatingText(px, player.y - 18, "MELTA GUN!", "#66eeff");
               burst(16, ["#5ceeff", "#ffffff"], 95);
+            } else if (item.kind === "powerSword") {
+              player.hasPowerSword = true;
+              player.weapon = "sword";
+              player.weaponAmmo = 0;
+              SFX.play("pickup_powerup");
+              spawnFloatingText(px, player.y - 22, "POWER SWORD!", "#7ef4ff");
+              burst(20, ["#7ef4ff", "#ffe066", "#ffffff"], 110);
             } else if (item.kind === "tank") {
               enterPlayerTank();
               SFX.play("pickup_tank");
@@ -3786,6 +4438,11 @@
         if (p.weapon === "bolter") {
           ctx.save();
           ctx.translate(6, -6);
+          const aim = getBossCockpitAim(cx, p.y + 20);
+          if (aim) {
+            const worldAim = Math.atan2(aim.bcy - (p.y + 20), (aim.bcx - cx) * p.facing);
+            ctx.rotate(Math.max(-1.05, Math.min(0.25, worldAim)));
+          }
           // Front gauntlet
           ctx.fillStyle = flash ? "#fff" : armor.gauntlet;
           drawRoundedRect(ctx, 0, -4, 13, 9, 3);
@@ -3876,20 +4533,36 @@
           ctx.fillStyle = flash ? "#fff" : "#d4a637";
           ctx.fillRect(18, -7, 4, 13);
 
-          // Chainsword casing (chapter color)
-          ctx.fillStyle = flash ? "#fff" : armor.swordCase;
-          ctx.fillRect(22, -6, 36, 9);
-          ctx.fillStyle = flash ? "#fff" : "#cfcfcf";
-          // Saw teeth
-          ctx.beginPath();
-          for (let tx = 23; tx < 57; tx += 5) {
-            ctx.moveTo(tx, 3);
-            ctx.lineTo(tx + 2.5, 6.5);
-            ctx.lineTo(tx + 5, 3);
+          // Chainsword or gleaming Power Sword casing
+          if (p.hasPowerSword) {
+            ctx.fillStyle = flash ? "#fff" : "#d9f7ff";
+            ctx.fillRect(22, -5, 42, 7);
+            ctx.fillStyle = flash ? "#fff" : "#40d9ff";
+            ctx.fillRect(22, -3, 38, 3);
+            ctx.beginPath();
+            ctx.moveTo(64, -5);
+            ctx.lineTo(72, -1.5);
+            ctx.lineTo(64, 2);
+            ctx.closePath();
+            ctx.fillStyle = flash ? "#fff" : "#ffffff";
+            ctx.fill();
+            ctx.fillStyle = flash ? "#fff" : "#ffd24d";
+            ctx.fillRect(18, -8, 4, 15);
+          } else {
+            ctx.fillStyle = flash ? "#fff" : armor.swordCase;
+            ctx.fillRect(22, -6, 36, 9);
+            ctx.fillStyle = flash ? "#fff" : "#cfcfcf";
+            // Saw teeth
+            ctx.beginPath();
+            for (let tx = 23; tx < 57; tx += 5) {
+              ctx.moveTo(tx, 3);
+              ctx.lineTo(tx + 2.5, 6.5);
+              ctx.lineTo(tx + 5, 3);
+            }
+            ctx.fill();
+            ctx.fillStyle = flash ? "#fff" : "#242426";
+            ctx.fillRect(22, -6, 36, 2);
           }
-          ctx.fill();
-          ctx.fillStyle = flash ? "#fff" : "#242426";
-          ctx.fillRect(22, -6, 36, 2);
 
           ctx.restore();
         }
@@ -3910,10 +4583,12 @@
             ctx.arc(8, 0, 56, -1.25, 0.85);
             ctx.stroke();
 
-            ctx.strokeStyle = `rgba(255, 50, 30, ${alpha * 0.8})`;
+            ctx.strokeStyle = p.hasPowerSword
+              ? `rgba(80, 228, 255, ${alpha * 0.92})`
+              : `rgba(255, 50, 30, ${alpha * 0.8})`;
             ctx.lineWidth = 18 * alpha + 4;
             ctx.beginPath();
-            ctx.arc(8, 0, 48, -1.1, 0.75);
+            ctx.arc(8, 0, p.hasPowerSword ? 54 : 48, -1.1, 0.75);
             ctx.stroke();
 
             ctx.restore();
@@ -4985,6 +5660,36 @@
             ctx.fillStyle = "#e3b642";
             ctx.fillRect(11, -3, 3, 6);
             ctx.restore();
+          } else if (item.kind === "powerSword") {
+            // Cyan-gold energy halo
+            ctx.fillStyle = "rgba(80, 232, 255, 0.28)";
+            ctx.beginPath();
+            ctx.arc(0, 0, 26, 0, Math.PI * 2);
+            ctx.fill();
+            // Gleaming vertical Power Sword silhouette
+            ctx.save();
+            ctx.rotate(0.42);
+            ctx.fillStyle = "#e8faff";
+            ctx.beginPath();
+            ctx.moveTo(-4, 6);
+            ctx.lineTo(4, 6);
+            ctx.lineTo(3, -18);
+            ctx.lineTo(0, -24);
+            ctx.lineTo(-3, -18);
+            ctx.closePath();
+            ctx.fill();
+            ctx.fillStyle = "#3ce0ff";
+            ctx.fillRect(-1.5, -18, 3, 24);
+            // Gold crossguard & grip
+            ctx.fillStyle = "#ffd24d";
+            ctx.fillRect(-9, 5, 18, 4);
+            ctx.fillStyle = "#2b2e33";
+            ctx.fillRect(-2.5, 9, 5, 9);
+            ctx.fillStyle = "#ffd24d";
+            ctx.beginPath();
+            ctx.arc(0, 19, 3, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.restore();
           } else {
             // Soft cyan glow
             ctx.fillStyle = "rgba(92, 230, 255, 0.14)";
@@ -5255,6 +5960,343 @@
         }
       }
 
+      // TODO: replace with sprite images
+      function drawBoss(ctx, b) {
+        if (!b || b.deadDone) return;
+        const cx = b.x + b.w * 0.5;
+        const bottomY = b.y + b.h;
+        const flash = b.hitFlash > 0;
+        const white = flash ? "#ffffff" : "#f0f0ea";
+        const whiteDark = flash ? "#ffffff" : "#d0d0c6";
+        const grey = flash ? "#ffffff" : "#40454a";
+        const greyDark = flash ? "#ffffff" : "#26292c";
+        const red = flash ? "#ffffff" : "#a83b2c";
+        const cyan = flash ? "#ffffff" : "#38e8ff";
+
+        const stride = b.state === "walk" ? Math.sin(b.walkDist * 0.08) * 12 : 0;
+        const lift = b.stompFootLift * 46;
+
+        // Heavy ground shadow
+        ctx.save();
+        ctx.fillStyle = "rgba(0, 0, 0, 0.52)";
+        ctx.beginPath();
+        ctx.ellipse(cx, GROUND_Y + 4, 72, 11, 0, 0, Math.PI * 2);
+        ctx.fill();
+        // Warning stomp glow under front foot during windup
+        if (b.state === "stompWindup") {
+          const warnPulse = 0.5 + 0.5 * Math.sin(titleBlinkTimer * 28);
+          ctx.fillStyle = `rgba(255, 85, 35, ${0.4 + 0.35 * warnPulse})`;
+          ctx.beginPath();
+          ctx.ellipse(cx + b.facing * 26, GROUND_Y + 2, 58, 12, 0, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.restore();
+
+        ctx.save();
+        ctx.translate(cx, bottomY);
+        ctx.scale(b.facing, 1);
+
+        // Tall dorsal white jetpack fins & missile pods (behind torso)
+        const podGlow = b.state === "missileLaunch";
+        ctx.fillStyle = whiteDark;
+        ctx.beginPath();
+        ctx.moveTo(-42, -168);
+        ctx.lineTo(-18, -248);
+        ctx.lineTo(4, -238);
+        ctx.lineTo(-8, -164);
+        ctx.closePath();
+        ctx.fill();
+        ctx.strokeStyle = greyDark;
+        ctx.lineWidth = 2;
+        ctx.stroke();
+
+        // Twin dorsal missile pods
+        for (const px of [-36, 10]) {
+          ctx.fillStyle = white;
+          drawRoundedRect(ctx, px, -216, 26, 38, 4);
+          ctx.fill();
+          ctx.strokeStyle = greyDark;
+          ctx.lineWidth = 1.6;
+          ctx.stroke();
+          ctx.fillStyle = podGlow ? "#ff5522" : red;
+          ctx.fillRect(px + 4, -211, 7, 7);
+          ctx.fillRect(px + 14, -211, 7, 7);
+        }
+
+        // Reverse-jointed Tau mech leg helper
+        const drawMechLeg = (ox, oy, liftAmt) => {
+          ctx.save();
+          ctx.translate(ox, oy - liftAmt);
+          // Armored white thigh with rust-red Vior'la stripe
+          ctx.fillStyle = white;
+          drawRoundedRect(ctx, -16, -108, 32, 48, 5);
+          ctx.fill();
+          ctx.strokeStyle = greyDark;
+          ctx.lineWidth = 2;
+          ctx.stroke();
+          if (!flash) {
+            ctx.fillStyle = red;
+            ctx.fillRect(2, -96, 8, 26);
+          }
+          // Dark gunmetal reverse-jointed shin & piston
+          ctx.fillStyle = grey;
+          ctx.fillRect(-10, -64, 18, 42);
+          ctx.strokeStyle = greyDark;
+          ctx.lineWidth = 1.8;
+          ctx.strokeRect(-10, -64, 18, 42);
+          ctx.fillStyle = whiteDark;
+          ctx.fillRect(-14, -44, 12, 16);
+          // Wide two-toed armored foot
+          ctx.fillStyle = white;
+          ctx.beginPath();
+          ctx.moveTo(-24, -4);
+          ctx.lineTo(28, -4);
+          ctx.lineTo(22, -24);
+          ctx.lineTo(-16, -24);
+          ctx.closePath();
+          ctx.fill();
+          ctx.strokeStyle = greyDark;
+          ctx.lineWidth = 2;
+          ctx.stroke();
+          ctx.fillStyle = grey;
+          ctx.fillRect(-24, -7, 16, 7);
+          ctx.fillRect(10, -7, 18, 7);
+          ctx.restore();
+        };
+        drawMechLeg(-24 - stride * 0.6, 0, 0);
+        drawMechLeg(22 + stride * 0.6, 0, lift);
+
+        // Pelvis / waist joint
+        ctx.fillStyle = grey;
+        drawRoundedRect(ctx, -26, -124, 52, 22, 4);
+        ctx.fill();
+        ctx.fillStyle = white;
+        drawRoundedRect(ctx, -12, -122, 24, 20, 3);
+        ctx.fill();
+
+        // Back arm & long white plasma cannon
+        ctx.fillStyle = whiteDark;
+        drawRoundedRect(ctx, -56, -182, 26, 56, 6);
+        ctx.fill();
+        ctx.fillStyle = white;
+        drawRoundedRect(ctx, -64, -142, 44, 16, 4);
+        ctx.fill();
+        ctx.fillStyle = cyan;
+        ctx.fillRect(-68, -139, 7, 10);
+
+        // Broad angular white torso
+        ctx.fillStyle = white;
+        ctx.beginPath();
+        ctx.moveTo(-46, -124);
+        ctx.lineTo(46, -124);
+        ctx.lineTo(54, -182);
+        ctx.lineTo(24, -198);
+        ctx.lineTo(-32, -198);
+        ctx.lineTo(-52, -176);
+        ctx.closePath();
+        ctx.fill();
+        ctx.strokeStyle = greyDark;
+        ctx.lineWidth = 2.4;
+        ctx.stroke();
+
+        // Central dark-grey Tau sept chest emblem with rust-red rim
+        if (!flash) {
+          ctx.fillStyle = grey;
+          ctx.beginPath();
+          ctx.arc(10, -156, 15, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.strokeStyle = red;
+          ctx.lineWidth = 3;
+          ctx.stroke();
+          // Cyan collar sensor vents
+          ctx.fillStyle = cyan;
+          ctx.fillRect(14, -186, 10, 5);
+          ctx.fillRect(-10, -186, 8, 5);
+          // Shoulder/torso vents
+          ctx.fillStyle = greyDark;
+          ctx.fillRect(-34, -162, 14, 16);
+        }
+
+        // Rust-red Commander head + twin swept vertical antennae + glowing cyan lenses
+        ctx.save();
+        ctx.translate(4, -206);
+        // Twin vertical antennae
+        ctx.fillStyle = red;
+        ctx.beginPath();
+        ctx.moveTo(-16, -6);
+        ctx.lineTo(-22, -40);
+        ctx.lineTo(-12, -36);
+        ctx.lineTo(-8, -6);
+        ctx.closePath();
+        ctx.fill();
+        ctx.beginPath();
+        ctx.moveTo(8, -6);
+        ctx.lineTo(14, -42);
+        ctx.lineTo(22, -36);
+        ctx.lineTo(15, -6);
+        ctx.closePath();
+        ctx.fill();
+        // Commander head block
+        ctx.fillStyle = red;
+        drawRoundedRect(ctx, -18, -16, 38, 22, 4);
+        ctx.fill();
+        ctx.strokeStyle = greyDark;
+        ctx.lineWidth = 1.8;
+        ctx.stroke();
+        // Dual cyan optical lenses
+        if (!flash) {
+          ctx.fillStyle = "#102833";
+          ctx.fillRect(0, -10, 18, 9);
+          ctx.fillStyle = cyan;
+          ctx.beginPath();
+          ctx.arc(6, -5.5, 3.2, 0, Math.PI * 2);
+          ctx.arc(13, -5.5, 2.2, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.restore();
+
+        // Front bulky shoulder pauldron, articulated white arm & twin plasma cannon
+        ctx.fillStyle = white;
+        drawRoundedRect(ctx, 32, -196, 32, 34, 6);
+        ctx.fill();
+        ctx.strokeStyle = greyDark;
+        ctx.lineWidth = 2;
+        ctx.stroke();
+        if (!flash) {
+          ctx.fillStyle = grey;
+          ctx.beginPath();
+          ctx.arc(48, -179, 9, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        // Front arm & cannon aiming forward
+        ctx.fillStyle = white;
+        drawRoundedRect(ctx, 36, -164, 24, 42, 5);
+        ctx.fill();
+        ctx.strokeStyle = greyDark;
+        ctx.lineWidth = 2;
+        ctx.stroke();
+        // Dark fist
+        ctx.fillStyle = greyDark;
+        drawRoundedRect(ctx, 40, -124, 16, 14, 3);
+        ctx.fill();
+        // Long white twin plasma cannon barrel
+        ctx.fillStyle = white;
+        drawRoundedRect(ctx, 20, -138, 56, 18, 4);
+        ctx.fill();
+        ctx.strokeStyle = greyDark;
+        ctx.lineWidth = 2;
+        ctx.stroke();
+        ctx.fillStyle = grey;
+        ctx.fillRect(68, -135, 10, 12);
+        ctx.fillStyle = cyan;
+        ctx.fillRect(74, -133, 6, 8);
+
+        // Glowing charge orb on muzzle while charging Ability 2
+        if (b.state === "orbCharge") {
+          const chargeR = 12 + 8 * Math.sin(titleBlinkTimer * 26);
+          ctx.fillStyle = "rgba(70, 232, 255, 0.72)";
+          ctx.beginPath();
+          ctx.arc(82, -129, chargeR, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = "#ffffff";
+          ctx.beginPath();
+          ctx.arc(82, -129, chargeR * 0.45, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        ctx.restore();
+      }
+
+      function drawBossOrbs() {
+        for (const orb of bossOrbs) {
+          ctx.save();
+          ctx.translate(orb.x, orb.y);
+          const outer = orb.deflected ? "rgba(255, 215, 70, 0.55)" : "rgba(45, 218, 255, 0.55)";
+          const mid = orb.deflected ? "#ffe066" : "#4de8ff";
+          const pulse = 0.92 + Math.sin(titleBlinkTimer * 18 + orb.phase) * 0.14;
+          ctx.fillStyle = outer;
+          ctx.beginPath();
+          ctx.arc(0, 0, orb.r * 1.65 * pulse, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = mid;
+          ctx.beginPath();
+          ctx.arc(0, 0, orb.r * 1.05, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = "#ffffff";
+          ctx.beginPath();
+          ctx.arc(0, 0, orb.r * 0.52, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+        }
+      }
+
+      function drawBossMissiles() {
+        for (const m of bossMissiles) {
+          if (m.phase === "warning") {
+            const frac = Math.max(0, m.warnTimer / m.maxWarn);
+            const pulse = 0.55 + 0.45 * Math.sin(titleBlinkTimer * 24);
+            ctx.save();
+            // Faint red vertical laser sight line
+            ctx.strokeStyle = `rgba(255, 50, 40, ${0.28 + 0.25 * pulse})`;
+            ctx.lineWidth = 2;
+            ctx.setLineDash([8, 8]);
+            ctx.beginPath();
+            ctx.moveTo(m.targetX, 0);
+            ctx.lineTo(m.targetX, GROUND_Y - 6);
+            ctx.stroke();
+            ctx.setLineDash([]);
+
+            // Red pulsing crosshair at contact point
+            const cy = GROUND_Y - 12;
+            const ringR = 18 + frac * 34;
+            ctx.strokeStyle = `rgba(255, 45, 35, ${0.85 * pulse + 0.15})`;
+            ctx.lineWidth = 3;
+            ctx.beginPath();
+            ctx.arc(m.targetX, cy, ringR, 0, Math.PI * 2);
+            ctx.stroke();
+
+            ctx.strokeStyle = "#ff2e24";
+            ctx.lineWidth = 2.5;
+            ctx.beginPath();
+            ctx.arc(m.targetX, cy, 16, 0, Math.PI * 2);
+            ctx.moveTo(m.targetX - 24, cy);
+            ctx.lineTo(m.targetX + 24, cy);
+            ctx.moveTo(m.targetX, cy - 24);
+            ctx.lineTo(m.targetX, cy + 24);
+            ctx.stroke();
+
+            ctx.fillStyle = `rgba(255, 45, 35, ${0.22 + 0.18 * pulse})`;
+            ctx.beginPath();
+            ctx.arc(m.targetX, cy, BOSS_MISSILE_AOE_R * 0.65, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.restore();
+          } else {
+            // Sleek white-red Tau missile body
+            ctx.save();
+            ctx.translate(m.x, m.y);
+            if (m.phase === "descending") ctx.rotate(Math.PI);
+            ctx.fillStyle = "#f0f0ea";
+            ctx.fillRect(-5, -14, 10, 22);
+            ctx.fillStyle = "#a83b2c";
+            ctx.beginPath();
+            ctx.moveTo(-6, -14);
+            ctx.lineTo(0, -24);
+            ctx.lineTo(6, -14);
+            ctx.closePath();
+            ctx.fill();
+            ctx.fillStyle = "#ff8822";
+            ctx.beginPath();
+            ctx.moveTo(-4, 8);
+            ctx.lineTo(0, 20 + Math.random() * 8);
+            ctx.lineTo(4, 8);
+            ctx.closePath();
+            ctx.fill();
+            ctx.restore();
+          }
+        }
+      }
+
       function drawPlayerProjectiles() {
         // Arcing tank shells & bolter rounds
         for (const p of playerProjectiles) {
@@ -5279,20 +6321,20 @@
             ctx.arc(8, 0, 4.5, 0, Math.PI * 2);
             ctx.fill();
           } else {
-            const dir = p.vx >= 0 ? 1 : -1;
+            ctx.rotate(Math.atan2(p.vy, p.vx));
             ctx.strokeStyle = "rgba(255, 200, 60, 0.8)";
             ctx.lineWidth = 7;
             ctx.lineCap = "round";
             ctx.beginPath();
-            ctx.moveTo(-dir * 12, 0);
-            ctx.lineTo(dir * 7, 0);
+            ctx.moveTo(-12, 0);
+            ctx.lineTo(7, 0);
             ctx.stroke();
 
             ctx.strokeStyle = "#ffffff";
             ctx.lineWidth = 3;
             ctx.beginPath();
-            ctx.moveTo(-dir * 9, 0);
-            ctx.lineTo(dir * 7, 0);
+            ctx.moveTo(-9, 0);
+            ctx.lineTo(7, 0);
             ctx.stroke();
           }
           ctx.restore();
@@ -5735,6 +6777,48 @@
             "#ccfaff"
           );
         }
+        if (player.hasPowerSword && player.weapon === "sword") {
+          drawStatusBar(
+            "POWER SWORD",
+            "",
+            1,
+            "rgba(8, 24, 34, 0.88)",
+            "#2fbde6",
+            "#ffe066"
+          );
+        }
+
+        // Large top-center Tau Commander Boss Health Bar
+        if (boss && !boss.deadDone) {
+          const bw = 420;
+          const bh = 26;
+          const bx = CANVAS_W * 0.5 - bw * 0.5;
+          const by = 18;
+          const bRatio = Math.max(0, boss.hp / boss.maxHp);
+          ctx.save();
+          ctx.fillStyle = "rgba(18, 6, 6, 0.88)";
+          ctx.fillRect(bx, by, bw, bh);
+          const bGrad = ctx.createLinearGradient(bx, by, bx + bw, by);
+          bGrad.addColorStop(0, "#b8241d");
+          bGrad.addColorStop(0.6, "#e35a2b");
+          bGrad.addColorStop(1, "#ffaa33");
+          ctx.fillStyle = bGrad;
+          ctx.fillRect(bx + 2, by + 2, (bw - 4) * bRatio, bh - 4);
+          ctx.strokeStyle = "#e3b642";
+          ctx.lineWidth = 2.5;
+          ctx.strokeRect(bx, by, bw, bh);
+          ctx.strokeStyle = "#a83b2c";
+          ctx.lineWidth = 1;
+          ctx.strokeRect(bx - 3, by - 3, bw + 6, bh + 6);
+
+          ctx.textAlign = "center";
+          ctx.font = "bold 14px Impact, 'Times New Roman', serif";
+          ctx.fillStyle = "#000";
+          ctx.fillText(`TAU COMMANDER  (${Math.ceil(boss.hp)} / ${boss.maxHp})`, CANVAS_W * 0.5 + 1, by + 18);
+          ctx.fillStyle = "#fff8e8";
+          ctx.fillText(`TAU COMMANDER  (${Math.ceil(boss.hp)} / ${boss.maxHp})`, CANVAS_W * 0.5, by + 17);
+          ctx.restore();
+        }
 
         // Top-right: Remaining enemy count (no points!)
         const remainingOrks = Math.max(0, spawner.total - spawner.killed);
@@ -5748,11 +6832,12 @@
         ctx.lineWidth = 2;
         ctx.strokeRect(CANVAS_W - padX - boxW, padY, boxW, boxH);
 
+        const counterText = boss ? "FINAL BOSS" : `ORKS REMAINING: ${remainingOrks}`;
         ctx.font = "bold 18px Impact, 'Times New Roman', serif";
         ctx.fillStyle = "#000";
-        ctx.fillText(`ORKS REMAINING: ${remainingOrks}`, CANVAS_W - padX - 11, padY + 29);
-        ctx.fillStyle = "#ffcf70";
-        ctx.fillText(`ORKS REMAINING: ${remainingOrks}`, CANVAS_W - padX - 13, padY + 27);
+        ctx.fillText(counterText, CANVAS_W - padX - 11, padY + 29);
+        ctx.fillStyle = boss ? "#7ef4ff" : "#ffcf70";
+        ctx.fillText(counterText, CANVAS_W - padX - 13, padY + 27);
 
         // Level indicator under counter
         ctx.font = "bold 14px 'Trebuchet MS', Arial, sans-serif";
@@ -6070,17 +7155,28 @@
         };
       }
 
+      const SECRET_BOSS_X = CANVAS_W - 28;
+      const SECRET_BOSS_Y = CANVAS_H - 28;
+      const SECRET_BOSS_HIT_R = 24;
+      let secretBossHovered = false;
+
       function isOnGeneSeed(x, y) {
         return Math.hypot(x - GENE_SEED_X, y - GENE_SEED_Y) <= GENE_SEED_HIT_R;
+      }
+
+      function isOnSecretBoss(x, y) {
+        return Math.hypot(x - SECRET_BOSS_X, y - SECRET_BOSS_Y) <= SECRET_BOSS_HIT_R;
       }
 
       canvas.addEventListener("mousemove", (evt) => {
         if (gameState === STATE.TITLE) {
           const { x, y } = getCanvasCoords(evt);
           geneSeedHovered = isOnGeneSeed(x, y);
-          canvas.style.cursor = geneSeedHovered ? "pointer" : "default";
+          secretBossHovered = isOnSecretBoss(x, y);
+          canvas.style.cursor = (geneSeedHovered || secretBossHovered) ? "pointer" : "default";
         } else {
           geneSeedHovered = false;
+          secretBossHovered = false;
           canvas.style.cursor = "default";
         }
       });
@@ -6089,8 +7185,11 @@
         if (performance.now() - touch.lastTouchTime <= 600) return;
         if (gameState !== STATE.TITLE) return;
         const { x, y } = getCanvasCoords(evt);
-        if (!isOnGeneSeed(x, y)) return;
-        cycleChapter();
+        if (isOnGeneSeed(x, y)) {
+          cycleChapter();
+        } else if (isOnSecretBoss(x, y)) {
+          startBossDirectly();
+        }
       });
 
       // Pre-seeded drifting embers for the title screen
@@ -6516,14 +7615,33 @@
         ctx.font = "bold 12px 'Trebuchet MS', Arial, sans-serif";
         ctx.fillStyle = SFX.muted ? "#ff7777" : "#d9c8b8";
         ctx.fillText(SFX.muted ? "[M] SFX: OFF" : "[M] SFX: ON", 46, CANVAS_H - 42);
-        // Active input indicator tucked inside the bottom-right border
+        // Active input indicator tucked inside the bottom-right border (shifted left of secret boss button)
         ctx.textAlign = "right";
         ctx.fillStyle = isTouch ? "#7ef4ff" : isPad ? "#5dff7a" : "#d9c8b8";
         ctx.fillText(
           isTouch ? "INPUT: TOUCH" : isPad ? "INPUT: CONTROLLER" : "INPUT: KEYBOARD",
-          CANVAS_W - 46,
+          CANVAS_W - 62,
           CANVAS_H - 42
         );
+        ctx.restore();
+
+        // Secret bottom-right Tau sept boss-skip button
+        ctx.save();
+        ctx.translate(SECRET_BOSS_X, SECRET_BOSS_Y);
+        const sPulse = 0.55 + 0.45 * Math.sin(titleBlinkTimer * 3.0);
+        const sAlpha = secretBossHovered ? 0.95 : 0.45 + 0.25 * sPulse;
+        ctx.fillStyle = "rgba(18, 12, 12, 0.8)";
+        ctx.beginPath();
+        ctx.arc(0, 0, 12, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = `rgba(168, 59, 44, ${sAlpha})`;
+        ctx.lineWidth = secretBossHovered ? 2.4 : 1.8;
+        ctx.stroke();
+        ctx.fillStyle = `rgba(56, 232, 255, ${secretBossHovered ? 1 : 0.45 + 0.35 * sPulse})`;
+        ctx.beginPath();
+        ctx.arc(0, -1, 3.2, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillRect(-1.2, 2.5, 2.4, 5.5);
         ctx.restore();
       }
 
@@ -6885,8 +8003,12 @@
           updateGibs(dt);
           updateParticles(dt);
           if (updateMathChallenge(dt)) {
-            startLevel(currentLevel);
-            gameState = STATE.PLAYING;
+            if (bossCheckpoint) {
+              startBossDirectly();
+            } else {
+              startLevel(currentLevel);
+              gameState = STATE.PLAYING;
+            }
           }
           return;
         }
@@ -6915,6 +8037,9 @@
         updateTrapdoors(dt);
         updatePlayer(dt);
         updateOrks(dt);
+        updateBoss(dt);
+        updateBossOrbs(dt);
+        updateBossMissiles(dt);
         updateBullets(dt);
         updatePlayerProjectiles(dt);
         updateItems(dt);
@@ -6923,12 +8048,15 @@
         camera.update(player.x + player.w * 0.5, dt);
 
         if (
+          !bossSpawned &&
           spawner.killed >= spawner.total &&
           trapdoors.length === 0 &&
           getAliveOrkCount() === 0 &&
           orks.length === 0
         ) {
-          if (currentLevel < LEVELS.length - 1) {
+          if (LEVELS[currentLevel].hasBoss) {
+            spawnTauBoss();
+          } else if (currentLevel < LEVELS.length - 1) {
             startIntermission();
           } else {
             SFX.play("victory");
@@ -6990,7 +8118,12 @@
           if (!o.dying) renderOrkClipped(o);
         }
 
+        if (boss && !boss.deadDone) {
+          drawBoss(ctx, boss);
+        }
         drawPlayer(ctx, player);
+        drawBossOrbs();
+        drawBossMissiles();
         drawBullets();
         drawPlayerProjectiles();
         drawEffects();
