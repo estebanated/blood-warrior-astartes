@@ -109,7 +109,7 @@
       const GRETCHIN_HP = 1;
       const GRETCHIN_SPEED_MIN = 165;
       const GRETCHIN_SPEED_MAX = 205;
-      const GRETCHIN_ATTACK_RANGE = 34;
+      const GRETCHIN_ATTACK_RANGE = 46;
       const GRETCHIN_WINDUP = 0.22;
       const GRETCHIN_ATTACK_COOLDOWN = 0.65;
       const GRETCHIN_DAMAGE = 1;
@@ -582,8 +582,7 @@
       // TOUCH SCREEN CONTROLS (edge movement + bottom buttons + tap attack)
       // ============================================================
       const TOUCH_EDGE_W = Math.round(CANVAS_W * 0.15); // 144px (15% on each side)
-      const TOUCH_DASH_BTN = { x: 318, y: 472, w: 146, h: 54 };
-      const TOUCH_SUPER_BTN = { x: 496, y: 472, w: 146, h: 54 };
+      const TOUCH_SUPER_BTN = { x: Math.round((CANVAS_W - 176) * 0.5), y: 472, w: 176, h: 54 };
       const TOUCH_DOUBLE_TAP_MS = 320;
 
       // On-screen touch keypad for math intermission & death challenge
@@ -617,7 +616,7 @@
         lastTouchTime: 0,
         lastLeftTapTime: 0,
         lastRightTapTime: 0,
-        held: { left: false, right: false, dashBtn: false, superBtn: false },
+        held: { left: false, right: false, superBtn: false },
         justPressed: { attack: false, dash: false, dashDir: 0, special: false, tapStart: false },
         ripples: [],
         pointInBtn(x, y, b, pad = 8) {
@@ -635,17 +634,14 @@
         recomputeHeld() {
           let left = false;
           let right = false;
-          let dashBtn = false;
           let superBtn = false;
           for (const entry of this.activeTouches.values()) {
             if (entry.role === "left") left = true;
             else if (entry.role === "right") right = true;
-            else if (entry.role === "dashBtn") dashBtn = true;
             else if (entry.role === "superBtn") superBtn = true;
           }
           this.held.left = left;
           this.held.right = right;
-          this.held.dashBtn = dashBtn;
           this.held.superBtn = superBtn;
         },
         isHeld(action) {
@@ -665,7 +661,6 @@
           this.activeTouches.clear();
           this.held.left = false;
           this.held.right = false;
-          this.held.dashBtn = false;
           this.held.superBtn = false;
           this.endFrame();
         }
@@ -748,9 +743,6 @@
           } else if (gameState === STATE.PLAYING) {
             if (x < 130 && y > CANVAS_H - 42) {
               SFX.toggleMute();
-            } else if (touch.pointInBtn(x, y, TOUCH_DASH_BTN)) {
-              role = "dashBtn";
-              touch.justPressed.dash = true;
             } else if (touch.pointInBtn(x, y, TOUCH_SUPER_BTN)) {
               role = "superBtn";
               touch.justPressed.special = true;
@@ -2013,6 +2005,26 @@
         }
       }
 
+      function updatePlayerMelee(dt) {
+        if (player.meleeTimer > 0) {
+          const elapsed = MELEE_DURATION - player.meleeTimer;
+          if (elapsed >= MELEE_ACTIVE_START && elapsed <= MELEE_ACTIVE_END) {
+            const hx = player.facing === 1
+              ? player.x + player.w - 4
+              : player.x - MELEE_RANGE_W + 4;
+            const hy = player.y + (player.h - MELEE_RANGE_H) * 0.5;
+            for (const o of orks) {
+              if (o.dying || player.meleeHitIds.has(o.id)) continue;
+              if (rectsOverlap(hx, hy, MELEE_RANGE_W, MELEE_RANGE_H, o.x, o.y, o.w, o.h)) {
+                player.meleeHitIds.add(o.id);
+                damageOrk(o, MELEE_DAMAGE, player.facing * MELEE_KNOCKBACK, -110, "melee");
+              }
+            }
+          }
+          player.meleeTimer = Math.max(0, player.meleeTimer - dt);
+        }
+      }
+
       function updatePlayer(dt) {
         // Cooldowns & timers
         if (player.invulnTimer > 0) player.invulnTimer = Math.max(0, player.invulnTimer - dt);
@@ -2053,8 +2065,11 @@
           }
         }
 
+        const usePad = activeInputMode === "gamepad";
+        const useTouch = activeInputMode === "touch";
+
         if (player.dashTimer > 0) {
-          // Active Dash: invulnerable, dashes past enemies and dodges bullets (no damage)
+          // Active Dash: invulnerable, dashes past enemies and dodges bullets (no damage); sword attacks allowed mid-dash
           player.dashTimer = Math.max(0, player.dashTimer - dt);
           player.vx = player.dashDir * DASH_SPEED;
           player.x += player.vx * dt;
@@ -2078,16 +2093,27 @@
             });
           }
 
+          // Allow chainsword attack while mid-dash
+          if (
+            player.weapon === "sword" &&
+            player.tankTimer <= 0 &&
+            player.meleeCooldown <= 0 &&
+            (useTouch ? touch.wasPressed("attack") : usePad ? gamepad.wasPressed("attack") : input.wasPressed("Space"))
+          ) {
+            player.meleeTimer = MELEE_DURATION;
+            player.meleeCooldown = MELEE_DURATION;
+            player.meleeHitIds.clear();
+            SFX.play("chainsword");
+          }
+          updatePlayerMelee(dt);
+
           if (player.dashTimer === 0) {
             player.vx *= 0.25;
           }
           return;
         }
 
-        const usePad = activeInputMode === "gamepad";
-        const useTouch = activeInputMode === "touch";
-
-        // Trigger Special 1: Dash (Shift / A or B / Touch button or edge double-tap) — disabled while inside Tank or mid-air
+        // Trigger Special 1: Dash (Shift / A or B / Touch edge double-tap) — disabled while inside Tank or mid-air
         if (
           player.tankTimer <= 0 &&
           player.onGround &&
@@ -2102,7 +2128,6 @@
           player.dashDir = player.facing;
           player.dashHitIds.clear();
           player.dashTrailAccum = 0;
-          player.meleeTimer = 0; // cancel swing cleanly
           camera.addShake(0.1, 3.5);
           SFX.play("dash");
           spawnFloatingText(player.x + player.w * 0.5, player.y - 12, "DASH!", "#ff9955");
@@ -2358,23 +2383,7 @@
         }
 
         // Update active melee swing
-        if (player.meleeTimer > 0) {
-          const elapsed = MELEE_DURATION - player.meleeTimer;
-          if (elapsed >= MELEE_ACTIVE_START && elapsed <= MELEE_ACTIVE_END) {
-            const hx = player.facing === 1
-              ? player.x + player.w - 4
-              : player.x - MELEE_RANGE_W + 4;
-            const hy = player.y + (player.h - MELEE_RANGE_H) * 0.5;
-            for (const o of orks) {
-              if (o.dying || player.meleeHitIds.has(o.id)) continue;
-              if (rectsOverlap(hx, hy, MELEE_RANGE_W, MELEE_RANGE_H, o.x, o.y, o.w, o.h)) {
-                player.meleeHitIds.add(o.id);
-                damageOrk(o, MELEE_DAMAGE, player.facing * MELEE_KNOCKBACK, -110, "melee");
-              }
-            }
-          }
-          player.meleeTimer = Math.max(0, player.meleeTimer - dt);
-        }
+        updatePlayerMelee(dt);
       }
 
       function updateTrapdoors(dt) {
@@ -2674,25 +2683,16 @@
                   o.walkDist += Math.abs(step);
                 }
               }
-
-              // Enemy tank flattens grounded Gretchin under its treads
-              if (Math.abs(o.vx) > 2 || Math.abs(o.walkDist) > 0) {
-                for (const g of orks) {
-                  if (!g.gretchin || g.dying || !g.onGround) continue;
-                  if (rectsOverlap(o.x + 6, o.y + o.h - 28, o.w - 12, 30, g.x, g.y, g.w, g.h)) {
-                    damageOrk(g, g.hp, 0, 0, "pancake");
-                  }
-                }
-              }
             }
             continue;
           }
 
-          const attackReach = o.big
+          const extraPlayerHalf = Math.max(0, (player.w - PLAYER_W) * 0.5);
+          const attackReach = (o.big
             ? BIG_ORK_ATTACK_RANGE
             : o.gretchin
               ? GRETCHIN_ATTACK_RANGE
-              : ORK_ATTACK_RANGE + (o.w - ORK_BASE_W) * 0.4;
+              : ORK_ATTACK_RANGE + (o.w - ORK_BASE_W) * 0.4) + extraPlayerHalf;
           const windupDur = o.big ? BIG_ORK_WINDUP : o.gretchin ? GRETCHIN_WINDUP : ORK_WINDUP;
           const meleeDmg = o.big ? BIG_ORK_DAMAGE : o.gretchin ? GRETCHIN_DAMAGE : ORK_DAMAGE;
           const attackCd = o.gretchin ? GRETCHIN_ATTACK_COOLDOWN : ORK_ATTACK_COOLDOWN;
@@ -2780,8 +2780,6 @@
           for (let j = i + 1; j < orks.length; j++) {
             const b = orks[j];
             if (b.dying) continue;
-            // Let tanks drive right over Gretchin to flatten them
-            if ((a.tank && b.gretchin) || (b.tank && a.gretchin)) continue;
             const acx = a.x + a.w * 0.5;
             const bcx = b.x + b.w * 0.5;
             const minGap = (a.w + b.w) * 0.42;
@@ -3845,8 +3843,6 @@
           let swordAngle = 0.25;
           if (p.spinTimer > 0) {
             swordAngle = 0.0;
-          } else if (p.dashTimer > 0) {
-            swordAngle = -0.05;
           } else if (p.meleeTimer > 0) {
             const t = 1 - p.meleeTimer / MELEE_DURATION;
             if (t < 0.2) {
@@ -3861,6 +3857,8 @@
               const rt = (t - 0.6) / 0.4;
               swordAngle = 1.0 + rt * -0.75;
             }
+          } else if (p.dashTimer > 0) {
+            swordAngle = -0.05;
           }
 
           ctx.save();
@@ -5905,16 +5903,6 @@
         };
 
         drawTouchBtn(
-          TOUCH_DASH_BTN,
-          "DASH",
-          player.dashCooldown,
-          DASH_COOLDOWN,
-          "#c43025",
-          "#5e1c17",
-          touch.isHeld("dashBtn"),
-          player.tankTimer > 0
-        );
-        drawTouchBtn(
           TOUCH_SUPER_BTN,
           sp.titleLabel.toUpperCase(),
           player.infernoCooldown,
@@ -6434,9 +6422,9 @@
             : "KEYBOARD CONTROLS";
         const rows = isTouch
           ? [
-              { key: "LEFT / RIGHT EDGE", label: "Move  (2× Tap = Dash)" },
+              { key: "LEFT / RIGHT EDGE", label: "Move" },
+              { key: "2× TAP EDGE", label: "Dash / Dodge" },
               { key: "TAP SCREEN", label: "Attack / Fire" },
-              { key: "DASH BUTTON", label: "Dash / Dodge" },
               { key: "SUPER BUTTON", label: ch.special.titleLabel }
             ]
           : isPad
