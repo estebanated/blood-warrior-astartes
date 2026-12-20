@@ -166,6 +166,7 @@
 
       // Player Tank pickup (10s)
       const PLAYER_TANK_DURATION = 10.0;
+      const PLAYER_TANK_HIT_PENALTY = PLAYER_TANK_DURATION * 0.1; // each hit while in tank burns 10% (1s) of tank time instead of HP
       const PLAYER_TANK_W = 104;
       const PLAYER_TANK_H = 66;
       const PLAYER_TANK_SPEED = 200;
@@ -224,6 +225,8 @@
       const BOSS_SPECIAL_DAMAGE = 12;
       const BOSS_TANK_DAMAGE = 14;
       const BOSS_POWER_SWORD_DELAY = 12.0;
+      const BOSS_EXPLODE_TIME = 2.4;   // seconds of chained explosions before the wreck bursts apart
+      const BOSS_VICTORY_DELAY = 2.6;  // seconds to watch wreckage fly before Victory screen
 
       // Spawner tuning
       const INITIAL_ORK_COUNT = 3;
@@ -2094,6 +2097,19 @@
           return;
         }
         if (player.invulnTimer > 0 || player.dashTimer > 0) return;
+        if (player.tankTimer > 0) {
+          // Tank armour absorbs the hit: burn down tank time instead of HP
+          player.tankTimer = Math.max(0.01, player.tankTimer - PLAYER_TANK_HIT_PENALTY);
+          player.invulnTimer = PLAYER_HIT_INVULN;
+          player.hitFlash = 0.16;
+          const tCenterX = player.x + player.w * 0.5;
+          const tDir = tCenterX >= sourceX ? 1 : -1;
+          player.vx = tDir * 60;
+          spawnHitSparks(tCenterX, player.y + player.h * 0.4, tDir, 8, false);
+          SFX.play("hit", 0.8);
+          camera.addShake(0.14, 5);
+          return;
+        }
         player.hp = Math.max(0, player.hp - amount);
         player.invulnTimer = PLAYER_HIT_INVULN;
         player.hitFlash = 0.16;
@@ -2280,7 +2296,7 @@
 
         if (boss.dying) {
           boss.deathTimer += dt;
-          if (Math.random() < 0.45) {
+          if (!boss.deadDone && Math.random() < 0.45) {
             const ex = boss.x + Math.random() * boss.w;
             const ey = boss.y + Math.random() * boss.h;
             shockwaves.push({
@@ -2310,7 +2326,7 @@
               });
             }
           }
-          if (boss.deathTimer >= 1.3 && !boss.deadDone) {
+          if (boss.deathTimer >= BOSS_EXPLODE_TIME && !boss.deadDone) {
             boss.deadDone = true;
             // Final boss wreckage burst
             for (let g = 0; g < 18; g++) {
@@ -2342,6 +2358,9 @@
               innerRgb: "255, 180, 60"
             });
             camera.addShake(0.65, 16);
+            SFX.play("tank_aoe", 1.0);
+          }
+          if (boss.deadDone && boss.deathTimer >= BOSS_EXPLODE_TIME + BOSS_VICTORY_DELAY) {
             SFX.play("victory");
             gameState = STATE.VICTORY;
           }
@@ -8282,37 +8301,13 @@
         ctx.fillStyle = "#fff0d4";
         ctx.fillText(warcry, cx, 296);
 
-        // Dark iron & gold triumph plaque
-        const plaqueW = 580;
-        const plaqueH = 50;
-        const plaqueX = cx - plaqueW * 0.5;
-        const plaqueY = 324;
-        ctx.fillStyle = "rgba(22, 16, 14, 0.88)";
-        drawRoundedRect(ctx, plaqueX, plaqueY, plaqueW, plaqueH, 6);
-        ctx.fill();
-        ctx.strokeStyle = "#d4a637";
-        ctx.lineWidth = 2.5;
-        drawRoundedRect(ctx, plaqueX, plaqueY, plaqueW, plaqueH, 6);
-        ctx.stroke();
-        ctx.strokeStyle = "rgba(255, 235, 170, 0.35)";
-        ctx.lineWidth = 1;
-        drawRoundedRect(ctx, plaqueX + 4, plaqueY + 4, plaqueW - 8, plaqueH - 8, 4);
-        ctx.stroke();
-
-        ctx.font = "bold 18px Impact, 'Times New Roman', serif";
-        ctx.fillStyle = "#ffd24d";
-        ctx.fillText("ALL 5 WAVES & THE TAU COMMANDER VANQUISHED", cx, plaqueY + 24);
-        ctx.font = "bold 13px 'Courier New', monospace";
-        ctx.fillStyle = "#d8c4a0";
-        ctx.fillText("IMPERIUM OF MAN VICTORIOUS", cx, plaqueY + 42);
-
         // Blinking input-aware replay prompt inside a subtle gold-bordered pill
         if (Math.floor(titleBlinkTimer * 2.2) % 2 === 0) {
           ctx.font = "bold 22px Impact, 'Times New Roman', serif";
           const pillW = Math.max(330, ctx.measureText(prompt).width + 52);
           const pillH = 42;
           const pillX = cx - pillW * 0.5;
-          const pillY = 405;
+          const pillY = 360;
           ctx.fillStyle = "rgba(38, 22, 6, 0.78)";
           drawRoundedRect(ctx, pillX, pillY, pillW, pillH, 21);
           ctx.fill();
@@ -8321,7 +8316,7 @@
           drawRoundedRect(ctx, pillX, pillY, pillW, pillH, 21);
           ctx.stroke();
           ctx.fillStyle = "#ffe57a";
-          ctx.fillText(prompt, cx, 434);
+          ctx.fillText(prompt, cx, 389);
         }
       }
 
