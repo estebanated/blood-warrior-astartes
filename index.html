@@ -210,7 +210,7 @@
       // Tau Commander final boss tuning (Level 5)
       const BOSS_W = 204;
       const BOSS_H = 375;
-      const BOSS_MAX_HP = 120;
+      const BOSS_MAX_HP = 150;
       const BOSS_SPEED = 58;
       const BOSS_STOMP_DAMAGE = 2;
       const BOSS_ORB_DAMAGE = 2;
@@ -7775,19 +7775,18 @@
         );
         ctx.restore();
 
-        // Secret bottom-right Tau sept boss-skip button
+        // Secret bottom-right Tau sept boss-skip button (10% alpha — barely visible)
         ctx.save();
         ctx.translate(SECRET_BOSS_X, SECRET_BOSS_Y);
-        const sPulse = 0.55 + 0.45 * Math.sin(titleBlinkTimer * 3.0);
-        const sAlpha = secretBossHovered ? 0.95 : 0.45 + 0.25 * sPulse;
-        ctx.fillStyle = "rgba(18, 12, 12, 0.8)";
+        ctx.globalAlpha = 0.1;
+        ctx.fillStyle = "#120c0c";
         ctx.beginPath();
         ctx.arc(0, 0, 12, 0, Math.PI * 2);
         ctx.fill();
-        ctx.strokeStyle = `rgba(168, 59, 44, ${sAlpha})`;
+        ctx.strokeStyle = "#a83b2c";
         ctx.lineWidth = secretBossHovered ? 2.4 : 1.8;
         ctx.stroke();
-        ctx.fillStyle = `rgba(56, 232, 255, ${secretBossHovered ? 1 : 0.45 + 0.35 * sPulse})`;
+        ctx.fillStyle = "#38e8ff";
         ctx.beginPath();
         ctx.arc(0, -1, 3.2, 0, Math.PI * 2);
         ctx.fill();
