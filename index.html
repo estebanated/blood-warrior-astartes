@@ -693,6 +693,7 @@
           SFX.play("math_correct");
         } else {
           mathWrongTimer = 0.9;
+          mathFirstTry = false;
           mathInput = "";
           SFX.play("math_wrong");
         }
@@ -1031,6 +1032,7 @@
       let mathInput = "";
       let mathSolved = false;
       let mathWrongTimer = 0;
+      let mathFirstTry = true; // true until a wrong answer is submitted on the current math problem
 
       const camera = {
         x: 0,
@@ -7839,6 +7841,7 @@
         mathInput = "";
         mathSolved = false;
         mathWrongTimer = 0;
+        mathFirstTry = true;
       }
 
       function updateMathChallenge(dt) {
@@ -8369,8 +8372,14 @@
 
         if (gameState === STATE.INTERMISSION) {
           if (updateMathChallenge(dt)) {
+            const earnedShield = mathFirstTry;
             startLevel(currentLevel + 1);
             gameState = STATE.PLAYING;
+            if (earnedShield) {
+              player.shieldTimer = SHIELD_DURATION;
+              SFX.play("pickup_powerup");
+              spawnFloatingText(player.x + player.w * 0.5, player.y - 18, "SHIELD!", "#4de8ff");
+            }
           }
           return;
         }
