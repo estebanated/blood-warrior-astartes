@@ -1,0 +1,25 @@
+{
+  "name": "Blood Warrior of Warhammer",
+  "short_name": "Blood Warrior",
+  "description": "2D Warhammer 40k side-scrolling action game by Gabriel and Steve",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "fullscreen",
+  "orientation": "landscape",
+  "background_color": "#0a0203",
+  "theme_color": "#3a1212",
+  "icons": [
+    {
+      "src": "icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}
