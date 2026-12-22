@@ -197,8 +197,8 @@
       const BOLTER_SPEED = 780;
 
       // Rarer Melta Gun pickup (instant medium-range heavy blast + evaporation death)
-      const MELTA_AMMO = 5;
-      const MELTA_COOLDOWN = 1.2; // doubled from 0.6s for Ultra
+      const MELTA_AMMO = 3;
+      const MELTA_COOLDOWN = 0.96; // -20% from 1.2s
       const MELTA_RANGE = 250;
       const MELTA_DAMAGE = 7; // 1-shots normal (1) & Big Ork (4.48); leaves full-HP Tank (9) at 2 HP
       const EVAPORATE_DURATION = 0.65;
@@ -265,11 +265,11 @@
 
       // Per-chapter player characteristics (index matches CHAPTERS / chapterIndex)
       const CHAPTER_STATS = [
-        { id: "blood", maxHp: PLAYER_MAX_HP,     speed: PLAYER_SPEED,                   dashCooldown: DASH_COOLDOWN,
+        { id: "blood", maxHp: PLAYER_MAX_HP,     speed: PLAYER_SPEED,                   dashCooldown: DASH_COOLDOWN,                     dashDuration: DASH_DURATION,
           specialRadius: INFERNO_RADIUS,                     specialDamage: INFERNO_DAMAGE,     bossSpecialDamage: BOSS_SPECIAL_DAMAGE,     heavyWeapon: "flamer", largeMeleeMult: 1.0 },
-        { id: "ultra", maxHp: PLAYER_MAX_HP + 4, speed: Math.round(PLAYER_SPEED * 0.8), dashCooldown: DASH_COOLDOWN,
+        { id: "ultra", maxHp: PLAYER_MAX_HP + 4, speed: Math.round(PLAYER_SPEED * 0.8), dashCooldown: +(DASH_COOLDOWN * 1.1).toFixed(2), dashDuration: +(DASH_DURATION * 0.75).toFixed(3),
           specialRadius: Math.round(INFERNO_RADIUS * 2 / 3), specialDamage: INFERNO_DAMAGE * 2, bossSpecialDamage: BOSS_SPECIAL_DAMAGE * 2, heavyWeapon: "melta",  largeMeleeMult: 1.5 },
-        { id: "dark",  maxHp: PLAYER_MAX_HP - 2, speed: Math.round(PLAYER_SPEED * 1.2), dashCooldown: +(DASH_COOLDOWN * 0.25).toFixed(2),
+        { id: "dark",  maxHp: PLAYER_MAX_HP - 2, speed: Math.round(PLAYER_SPEED * 1.2), dashCooldown: +(DASH_COOLDOWN * 0.25).toFixed(2), dashDuration: DASH_DURATION,
           specialRadius: Math.round(INFERNO_RADIUS * 1.5),   specialDamage: MELEE_DAMAGE,       bossSpecialDamage: BOSS_SWORD_DAMAGE,       heavyWeapon: "plasma", largeMeleeMult: 1.0 }
       ];
       function getChapterStats() { return CHAPTER_STATS[chapterIndex] || CHAPTER_STATS[0]; }
@@ -3349,7 +3349,7 @@
           }
           input.lastLeftTapTime = 0;
           input.lastRightTapTime = 0;
-          player.dashTimer = DASH_DURATION;
+          player.dashTimer = getChapterStats().dashDuration;
           player.dashCooldown = getChapterStats().dashCooldown;
           player.dashDir = player.facing;
           player.dashStartX = player.x;
