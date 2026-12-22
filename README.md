@@ -8,10 +8,16 @@ Open [index.html](index.html) directly in your web browser (double-click it). Ke
 
 ## Controls
 - **Move:** `A` / `D` or `Left` / `Right` arrow keys
-- **Attack / Fire:** `Space` (Chainsword melee, Bolter, Melta Gun, or Tank cannon)
+- **Attack / Fire:** `Space` (Chainsword melee, Bolter, chapter heavy weapon — Blood: Heavy Flamer, Ultra: Melta Gun, Dark: Plasma Pistol — or Tank cannon)
 - **Special 1 — Dash:** `Shift` (invulnerable dash attack; dodges enemy projectiles)
-- **Special 2 — Inferno:** `Enter` (fire & dust AOE; gibs enemies)
+- **Special 2 — Inferno / Ultraslash / Deathwing:** `Enter` (chapter AOE special)
 - **Mute SFX:** `M`
+
+## Chapters
+Click the glowing gene-seed emblem at the top of the title screen to switch chapters:
+- **Blood (Blood Angels):** 10 HP, balanced speed, **Inferno** AOE, **Heavy Flamer** drop
+- **Ultra (Ultramarines):** 14 HP, slower (`0.8×`), **Ultraslash** (smaller AOE, `2×` damage), **Melta Gun** drop
+- **Dark (Dark Angels):** 8 HP, faster (`1.2×`), half dash cooldown, **Deathwing** (`1.5×` AOE, light damage), **Plasma Pistol** drop
 
 ## Host on GitHub Pages
 1. Initialize a git repository and push the files (`index.html`, `.nojekyll`, `README.md`, and `sfx/`) to GitHub:
