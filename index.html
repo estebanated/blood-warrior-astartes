@@ -268,35 +268,48 @@
           id: "veteran",
           label: "VETERAN",
           tier: "NORMAL",
-          enemyCountMult: 1.0,      // total enemies per level
-          spawnRateMult: 1.0,       // enemy spawn speed
-          bossHpMult: 1.0,          // final boss max HP
-          largeEnemyDmgMult: 1.0,   // Big Ork (melee & gun) + Enemy Tank shell damage
-          fireRateMult: 1.0         // enemy projectile fire frequency (Big Ork, Tank, Boss)
+          enemyCountMult: 1.0,        // total enemies per level
+          spawnRateMult: 1.0,         // enemy spawn speed
+          bossHpMult: 1.0,            // final boss max HP (150)
+          largeEnemyDmgMult: 1.0,     // Big Ork (melee & gun) + Enemy Tank shell damage
+          fireRateMult: 1.0,          // enemy projectile fire frequency (Big Ork, Tank, Boss)
+          tankPickupWeightMult: 1.0,  // tank pickup drop weight multiplier
+          bigOrkStunResistant: false, // Big Orks can be stunned/interrupted normally
+          bossHealthWeightMult: 1.0,  // health pickup drop weight multiplier during final boss
+          shieldDurationDelta: 0      // seconds added to SHIELD_DURATION (7s)
         },
         {
           id: "commander",
           label: "COMMANDER",
           tier: "HARD",
-          enemyCountMult: 1.25,     // +25% enemies per level
-          spawnRateMult: 1.2,       // +20% faster spawns
-          bossHpMult: 1.3,          // +30% final boss HP (195)
-          largeEnemyDmgMult: 2.0,   // 2x damage from Big Orks & Enemy Tanks
-          fireRateMult: 1.0         // normal projectile fire rate
+          enemyCountMult: 1.25,       // +25% enemies per level
+          spawnRateMult: 1.2,         // +20% faster spawns
+          bossHpMult: 200 / 150,      // final boss max HP (200)
+          largeEnemyDmgMult: 2.0,     // 2x damage from Big Orks & Enemy Tanks
+          fireRateMult: 1.0,          // normal projectile fire rate
+          tankPickupWeightMult: 0.5,  // tank pickup spawns half as often
+          bigOrkStunResistant: true,  // Big Orks cannot be stun-locked
+          bossHealthWeightMult: 1.0,  // normal health pickup rate on final boss
+          shieldDurationDelta: -2     // shield lasts 2s less (5s)
         },
         {
           id: "chapter_master",
           label: "CHAPTER MASTER",
           tier: "VERY HARD",
-          enemyCountMult: 1.5,      // +50% enemies per level
-          spawnRateMult: 1.45,      // +45% faster spawns
-          bossHpMult: 1.6,          // +60% final boss HP (240)
-          largeEnemyDmgMult: 2.5,   // 2.5x damage from Big Orks & Enemy Tanks
-          fireRateMult: 1.3         // enemies fire projectiles 1.3x more frequently
+          enemyCountMult: 1.5,        // +50% enemies per level
+          spawnRateMult: 1.45,        // +45% faster spawns
+          bossHpMult: 1.6,            // +60% final boss HP (240)
+          largeEnemyDmgMult: 2.5,     // 2.5x damage from Big Orks & Enemy Tanks
+          fireRateMult: 1.3,          // enemies fire projectiles 1.3x more frequently
+          tankPickupWeightMult: 0.5,  // tank pickup spawns half as often
+          bigOrkStunResistant: true,  // Big Orks cannot be stun-locked
+          bossHealthWeightMult: 0.5,  // health spawns half as frequently on final boss
+          shieldDurationDelta: -4     // shield lasts 4s less (3s)
         }
       ];
       let difficultyIndex = 0; // Default: Veteran (Normal)
       function getDifficulty() { return DIFFICULTIES[difficultyIndex] || DIFFICULTIES[0]; }
+      function getShieldDuration() { return Math.max(1, SHIELD_DURATION + getDifficulty().shieldDurationDelta); }
 
       // Spawner tuning
       const INITIAL_ORK_COUNT = 3;
@@ -1749,16 +1762,18 @@
       // LEVEL / SPAWNER
       // ============================================================
       function pickRandomItemKind() {
+        const diff = getDifficulty();
+        const healthMult = bossSpawned ? diff.bossHealthWeightMult : 1.0;
         const weights = [
-          { kind: "medkit", w: player.hp <= 6 ? 44 : 34 },
+          { kind: "medkit", w: (player.hp <= 6 ? 44 : 34) * healthMult },
           { kind: "shield", w: 22 },
           { kind: "bolter", w: 14 },
-          { kind: "bigMedkit", w: player.hp <= 4 ? 5 : 3 },
+          { kind: "bigMedkit", w: (player.hp <= 4 ? 5 : 3) * healthMult },
           { kind: getChapterStats().heavyWeapon, w: 8 }
         ];
         // Tank pickup only starts appearing on Level 3+
         if (currentLevel >= 2) {
-          weights.push({ kind: "tank", w: 10 });
+          weights.push({ kind: "tank", w: 10 * diff.tankPickupWeightMult });
         }
         let total = 0;
         for (const entry of weights) total += entry.w;
@@ -2044,9 +2059,12 @@
         if (o.dying) return;
         o.hp -= amount;
         o.hitFlash = 0.14;
-        o.stunTimer = o.tank ? ORK_STUN_TIME * 0.25 : o.big ? ORK_STUN_TIME * 0.5 : ORK_STUN_TIME;
-        o.windupTimer = 0;
-        if (o.big) o.aimTimer = 0;
+        const bigStunImmune = o.big && getDifficulty().bigOrkStunResistant;
+        if (!bigStunImmune) {
+          o.stunTimer = o.tank ? ORK_STUN_TIME * 0.25 : o.big ? ORK_STUN_TIME * 0.5 : ORK_STUN_TIME;
+          o.windupTimer = 0;
+          if (o.big) o.aimTimer = 0;
+        }
 
         const kbMult = o.tank ? TANK_KNOCKBACK_MULT : o.big ? BIG_ORK_KNOCKBACK_MULT : 1;
         o.vx = knockVx * kbMult;
@@ -4447,7 +4465,7 @@
             };
 
             if (item.kind === "shield") {
-              player.shieldTimer = SHIELD_DURATION;
+              player.shieldTimer = getShieldDuration();
               SFX.play("pickup_powerup");
               spawnFloatingText(px, player.y - 18, "SHIELD!", "#4de8ff");
               burst(14, ["#4de8ff", "#ffd24d"], 90);
@@ -7765,7 +7783,7 @@
           drawStatusBar(
             "SHIELD",
             "",
-            player.shieldTimer / SHIELD_DURATION,
+            player.shieldTimer / getShieldDuration(),
             "rgba(10, 20, 28, 0.85)",
             "#1b9cd1",
             "#7ef4ff"
@@ -9411,7 +9429,7 @@
             startLevel(currentLevel + 1);
             gameState = STATE.PLAYING;
             if (earnedShield) {
-              player.shieldTimer = SHIELD_DURATION;
+              player.shieldTimer = getShieldDuration();
               SFX.play("pickup_powerup");
               spawnFloatingText(player.x + player.w * 0.5, player.y - 18, "SHIELD!", "#4de8ff");
             }
