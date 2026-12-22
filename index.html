@@ -471,6 +471,10 @@
       const input = {
         held: new Set(),
         justPressed: new Set(),
+        DOUBLE_TAP_MS: 280,
+        lastLeftTapTime: 0,
+        lastRightTapTime: 0,
+        doubleTapDashDir: 0,
         isHeld(...codes) {
           for (const c of codes) if (this.held.has(c)) return true;
           return false;
@@ -481,10 +485,14 @@
         },
         endFrame() {
           this.justPressed.clear();
+          this.doubleTapDashDir = 0;
         },
         clear() {
           this.held.clear();
           this.justPressed.clear();
+          this.doubleTapDashDir = 0;
+          this.lastLeftTapTime = 0;
+          this.lastRightTapTime = 0;
         }
       };
 
@@ -502,6 +510,26 @@
         }
         if (!e.repeat && !input.held.has(e.code)) {
           input.justPressed.add(e.code);
+          if (typeof gameState !== "undefined" && gameState === STATE.PLAYING) {
+            const now = performance.now();
+            if (e.code === "KeyA" || e.code === "ArrowLeft") {
+              if (now - input.lastLeftTapTime <= input.DOUBLE_TAP_MS) {
+                input.doubleTapDashDir = -1;
+                input.lastLeftTapTime = 0;
+              } else {
+                input.lastLeftTapTime = now;
+                input.lastRightTapTime = 0;
+              }
+            } else if (e.code === "KeyD" || e.code === "ArrowRight") {
+              if (now - input.lastRightTapTime <= input.DOUBLE_TAP_MS) {
+                input.doubleTapDashDir = 1;
+                input.lastRightTapTime = 0;
+              } else {
+                input.lastRightTapTime = now;
+                input.lastLeftTapTime = 0;
+              }
+            }
+          }
         }
         input.held.add(e.code);
       });
@@ -3259,16 +3287,24 @@
           return;
         }
 
-        // Trigger Special 1: Dash (Shift / A or B / Touch edge double-tap) — disabled while inside Tank or mid-air
+        // Trigger Special 1: Dash (Shift / 2x A,D,Arrows / A or B / Touch edge double-tap) — disabled while inside Tank or mid-air
         if (
           player.tankTimer <= 0 &&
           player.onGround &&
-          (useTouch ? touch.wasPressed("dash") : usePad ? gamepad.wasPressed("dash") : input.wasPressed("ShiftLeft", "ShiftRight")) &&
+          (useTouch
+            ? touch.wasPressed("dash")
+            : usePad
+              ? gamepad.wasPressed("dash")
+              : (input.wasPressed("ShiftLeft", "ShiftRight") || input.doubleTapDashDir !== 0)) &&
           player.dashCooldown <= 0
         ) {
           if (useTouch && touch.justPressed.dashDir !== 0) {
             player.facing = touch.justPressed.dashDir;
+          } else if (!useTouch && !usePad && input.doubleTapDashDir !== 0) {
+            player.facing = input.doubleTapDashDir;
           }
+          input.lastLeftTapTime = 0;
+          input.lastRightTapTime = 0;
           player.dashTimer = DASH_DURATION;
           player.dashCooldown = getChapterStats().dashCooldown;
           player.dashDir = player.facing;
@@ -5144,134 +5180,579 @@
         const stride = Math.sin(p.walkDist * 0.14) * (Math.abs(p.vx) > 20 ? 7 : 0);
         const flash = p.hitFlash > 0;
         const armor = CHAPTERS[chapterIndex].armor;
+        const ink = flash ? "#fff" : "#0d0f14";
+        const goldTrim = flash ? "#fff" : "#d89c32";
+        const goldLight = flash ? "#fff" : "#f5cf6e";
 
-        // Backpack (power unit)
-        ctx.fillStyle = flash ? "#fff" : armor.backpack;
-        drawRoundedRect(ctx, -22, -22, 14, 30, 3);
-        ctx.fill();
-        ctx.strokeStyle = flash ? "#fff" : armor.backpackStroke;
-        ctx.lineWidth = 1.5;
-        ctx.stroke();
-        // Backpack vent tips
-        ctx.fillStyle = flash ? "#fff" : "#b88d2c";
-        ctx.fillRect(-21, -26, 5, 5);
-        ctx.fillRect(-14, -26, 5, 5);
+        // Iconic Primaris curved-dome trapezoidal pauldron (NOT a circle)
+        const drawAstartesPauldron = (px, py, flipX, fillCol, showHeraldry) => {
+          ctx.save();
+          ctx.translate(px, py);
+          ctx.scale(flipX, 1);
 
-        // Back leg (black/dark steel + chapter greave trim)
-        ctx.fillStyle = flash ? "#fff" : "#1c1a1b";
-        drawRoundedRect(ctx, -10 - stride * 0.7, 12, 10, 22, 2);
-        ctx.fill();
-        ctx.fillStyle = flash ? "#fff" : armor.greaveBack;
-        ctx.fillRect(-11 - stride * 0.7, 22, 12, 10);
-
-        // Front leg
-        ctx.fillStyle = flash ? "#fff" : "#262224";
-        drawRoundedRect(ctx, 1 + stride * 0.7, 12, 10, 22, 2);
-        ctx.fill();
-        ctx.fillStyle = flash ? "#fff" : armor.greaveFront;
-        ctx.fillRect(0 + stride * 0.7, 22, 12, 10);
-
-        // Torso (chapter power armor)
-        ctx.fillStyle = flash ? "#fff" : armor.torso;
-        drawRoundedRect(ctx, -13, -18, 26, 33, 6);
-        ctx.fill();
-        ctx.strokeStyle = flash ? "#fff" : armor.torsoStroke;
-        ctx.lineWidth = 2;
-        ctx.stroke();
-
-        // Gold chest detail (Aquila / chapter gem symbol)
-        if (!flash) {
-          ctx.fillStyle = "#e0b341";
+          // Main domed trapezoidal armor plate
+          ctx.fillStyle = flash ? "#fff" : fillCol;
           ctx.beginPath();
-          ctx.moveTo(0, -10);
-          ctx.lineTo(9, -6);
-          ctx.lineTo(5, -2);
-          ctx.lineTo(0, 3);
-          ctx.lineTo(-5, -2);
-          ctx.lineTo(-9, -6);
+          ctx.moveTo(4, -12.5);
+          ctx.quadraticCurveTo(-5, -14.5, -11.5, -6.5);
+          ctx.quadraticCurveTo(-15.5, 0.5, -16, 7.5);
+          ctx.lineTo(6.5, 6.2);
+          ctx.quadraticCurveTo(8, -2, 4, -12.5);
           ctx.closePath();
           ctx.fill();
 
-          // Gem in center
-          ctx.fillStyle = armor.chestGem;
+          // Subtle upper-dome specular highlight
+          if (!flash) {
+            ctx.fillStyle = "rgba(255, 255, 255, 0.16)";
+            ctx.beginPath();
+            ctx.moveTo(2, -11);
+            ctx.quadraticCurveTo(-5, -12.2, -9.5, -6);
+            ctx.quadraticCurveTo(-6, -4, 3, -5);
+            ctx.closePath();
+            ctx.fill();
+          }
+
+          // Outer dark-ink silhouette
+          ctx.strokeStyle = ink;
+          ctx.lineWidth = 1.5;
+          ctx.stroke();
+
+          // Thick raised antique-gold trim along inner/front edge & flared bottom flange
+          ctx.fillStyle = goldTrim;
           ctx.beginPath();
-          ctx.arc(0, -3, 2.3, 0, Math.PI * 2);
+          ctx.moveTo(3.5, -12.5);
+          ctx.lineTo(7.2, -11.2);
+          ctx.quadraticCurveTo(9.8, -1.5, 8.2, 7.2);
+          ctx.lineTo(-16.8, 8.8);
+          ctx.lineTo(-16.2, 5.2);
+          ctx.lineTo(5.2, 4.2);
+          ctx.quadraticCurveTo(6.5, -3.5, 3.5, -12.5);
+          ctx.closePath();
           ctx.fill();
+          ctx.strokeStyle = ink;
+          ctx.lineWidth = 1.1;
+          ctx.stroke();
 
-          // Belt
-          ctx.fillStyle = "#3b2314";
-          ctx.fillRect(-13, 8, 26, 5);
-          ctx.fillStyle = "#e0b341";
-          ctx.fillRect(-3, 7, 6, 7);
-        }
+          if (!flash) {
+            // Crisp highlight along gold trim lip
+            ctx.strokeStyle = goldLight;
+            ctx.lineWidth = 0.85;
+            ctx.beginPath();
+            ctx.moveTo(4.6, -10.8);
+            ctx.quadraticCurveTo(7.4, -1.5, 6.2, 5.6);
+            ctx.lineTo(-14.6, 6.8);
+            ctx.stroke();
+          }
 
-        // Back shoulder pauldron
-        ctx.fillStyle = flash ? "#fff" : armor.pauldronBack;
+          // Chapter heraldry on near pauldron
+          if (showHeraldry && !flash) {
+            ctx.fillStyle = "#f0f4f8";
+            ctx.strokeStyle = "rgba(13, 15, 20, 0.55)";
+            ctx.lineWidth = 0.6;
+            if (chapterIndex === 0) {
+              // Blood Angels teardrop
+              ctx.beginPath();
+              ctx.moveTo(-6, -8.5);
+              ctx.quadraticCurveTo(-2.5, -3, -2.8, -0.5);
+              ctx.arc(-6, -0.5, 3.2, 0, Math.PI);
+              ctx.quadraticCurveTo(-9.5, -3, -6, -8.5);
+              ctx.closePath();
+              ctx.fill();
+              ctx.stroke();
+            } else if (chapterIndex === 1) {
+              // Ultramarines inverted Omega
+              ctx.beginPath();
+              ctx.arc(-6, -2.5, 4.6, -0.25, Math.PI + 0.25, false);
+              ctx.strokeStyle = "#f0f4f8";
+              ctx.lineWidth = 2.4;
+              ctx.stroke();
+              ctx.fillRect(-11.2, -5.6, 3.2, 2.0);
+              ctx.fillRect(-4.0, -5.6, 3.2, 2.0);
+            } else {
+              // Dark Angels winged chevron/sword
+              ctx.beginPath();
+              ctx.moveTo(-6, -8.2);
+              ctx.lineTo(-4.8, -0.5);
+              ctx.lineTo(-6, 1.8);
+              ctx.lineTo(-7.2, -0.5);
+              ctx.closePath();
+              ctx.fill();
+              ctx.beginPath();
+              ctx.moveTo(-11.2, -5.5);
+              ctx.lineTo(-6, -4.0);
+              ctx.lineTo(-0.8, -5.5);
+              ctx.lineTo(-2.4, -2.5);
+              ctx.lineTo(-6, -3.2);
+              ctx.lineTo(-9.6, -2.5);
+              ctx.closePath();
+              ctx.fill();
+            }
+          }
+          ctx.restore();
+        };
+
+        // Chunky Mk X Primaris leg with flared greave, knee cop, ankle boss & heavy sabaton
+        const drawMarineLeg = (ox, strideOff, fillCol, shadeCol) => {
+          ctx.save();
+          ctx.translate(ox + strideOff * 0.65, 9);
+          ctx.rotate((strideOff * 0.025) * (ox >= 0 ? 1 : -1));
+
+          // Angled armored thigh plate
+          ctx.fillStyle = flash ? "#fff" : shadeCol;
+          ctx.beginPath();
+          ctx.moveTo(-6.5, 0);
+          ctx.lineTo(6.2, 0);
+          ctx.lineTo(5.2, 10.5);
+          ctx.lineTo(-5.5, 10.5);
+          ctx.closePath();
+          ctx.fill();
+          ctx.strokeStyle = ink;
+          ctx.lineWidth = 1.3;
+          ctx.stroke();
+
+          // Black ribbed undersuit knee joint
+          ctx.fillStyle = flash ? "#fff" : "#181a20";
+          ctx.fillRect(-4.8, 9.2, 9.6, 3.6);
+
+          // Flared trapezoidal Mk X lower greave widening toward boot
+          ctx.fillStyle = flash ? "#fff" : fillCol;
+          ctx.beginPath();
+          ctx.moveTo(-5.5, 11.2);
+          ctx.lineTo(5.2, 11.2);
+          ctx.lineTo(8.0, 23.0);
+          ctx.lineTo(-7.2, 23.0);
+          ctx.closePath();
+          ctx.fill();
+          ctx.strokeStyle = ink;
+          ctx.lineWidth = 1.35;
+          ctx.stroke();
+
+          // Raised rounded Primaris knee cop with upper flange lip
+          ctx.fillStyle = flash ? "#fff" : fillCol;
+          ctx.beginPath();
+          ctx.moveTo(-5.6, 10.0);
+          ctx.quadraticCurveTo(0, 7.6, 5.6, 10.0);
+          ctx.lineTo(4.6, 14.2);
+          ctx.quadraticCurveTo(0, 15.6, -4.6, 14.2);
+          ctx.closePath();
+          ctx.fill();
+          ctx.strokeStyle = ink;
+          ctx.lineWidth = 1.2;
+          ctx.stroke();
+
+          // Heavy segmented sabaton boot
+          ctx.fillStyle = flash ? "#fff" : fillCol;
+          ctx.beginPath();
+          ctx.moveTo(-7.2, 22.0);
+          ctx.lineTo(7.4, 21.8);
+          ctx.quadraticCurveTo(10.8, 22.6, 10.6, 26.2);
+          ctx.lineTo(-7.4, 26.2);
+          ctx.closePath();
+          ctx.fill();
+          ctx.strokeStyle = ink;
+          ctx.lineWidth = 1.3;
+          ctx.stroke();
+          // Sole strip & circular ankle joint boss
+          if (!flash) {
+            ctx.fillStyle = "#1c1e24";
+            ctx.fillRect(-7.2, 24.7, 17.5, 1.8);
+            ctx.fillStyle = shadeCol;
+            ctx.beginPath();
+            ctx.arc(-2.5, 22.2, 2.8, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.strokeStyle = ink;
+            ctx.lineWidth = 1;
+            ctx.stroke();
+          }
+          ctx.restore();
+        };
+
+        // ---- 1. Mk X POWER BACKPACK (central reactor + twin domed exhaust pods) ----
+        ctx.fillStyle = flash ? "#fff" : armor.backpack;
         ctx.beginPath();
-        ctx.arc(-11, -13, 9, 0, Math.PI * 2);
+        ctx.moveTo(-14, -29);
+        ctx.lineTo(9, -29);
+        ctx.lineTo(12, -16);
+        ctx.lineTo(9, 4);
+        ctx.lineTo(-14, 4);
+        ctx.lineTo(-16, -16);
+        ctx.closePath();
         ctx.fill();
-        ctx.strokeStyle = flash ? "#fff" : "#d4a637";
-        ctx.lineWidth = 2;
-        ctx.stroke();
-
-        // Helmet
-        ctx.fillStyle = flash ? "#fff" : armor.helmet;
-        drawRoundedRect(ctx, -9, -35, 19, 19, 7);
-        ctx.fill();
-        ctx.strokeStyle = flash ? "#fff" : armor.torsoStroke;
+        ctx.strokeStyle = ink;
         ctx.lineWidth = 1.5;
         ctx.stroke();
-
-        // Helmet crest / grill & visor slit
-        if (!flash) {
-          ctx.fillStyle = armor.visorBg;
-          ctx.fillRect(0, -28, 9, 4.5);
-          ctx.fillStyle = armor.visor;
-          ctx.fillRect(2, -27, 6, 2.5);
-          // Mouth grill lines
-          ctx.fillStyle = armor.grill;
-          ctx.fillRect(2, -21, 7, 2);
+        // Top reactor vent nubs
+        ctx.fillStyle = flash ? "#fff" : armor.backpackStroke;
+        ctx.fillRect(-9, -31.5, 4.5, 3);
+        ctx.fillRect(0.5, -31.5, 4.5, 3);
+        // Twin iconic domed thruster exhaust pods poking above both shoulders
+        for (const podX of [-15.5, 11.5]) {
+          ctx.fillStyle = flash ? "#fff" : armor.backpack;
+          ctx.beginPath();
+          ctx.arc(podX, -21, 7.2, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.strokeStyle = ink;
+          ctx.lineWidth = 1.4;
+          ctx.stroke();
+          if (!flash) {
+            ctx.fillStyle = "rgba(255, 255, 255, 0.14)";
+            ctx.beginPath();
+            ctx.arc(podX - 1.2, -23.2, 3.0, 0, Math.PI * 2);
+            ctx.fill();
+          }
         }
 
-        // Front big shoulder pauldron (chapter color with gold trim)
-        ctx.fillStyle = flash ? "#fff" : armor.pauldronFront;
-        ctx.beginPath();
-        ctx.arc(7, -12, 10.5, 0, Math.PI * 2);
+        // ---- 2. FAR & NEAR LEGS ----
+        drawMarineLeg(-5.5, -stride, armor.greaveBack, armor.pauldronBack);
+        drawMarineLeg(6.2, stride, armor.greaveFront, armor.torso);
+
+        // ---- 3. BLACK UNDERSUIT WAIST, CODPIECE & HIP TASSETS ----
+        ctx.fillStyle = flash ? "#fff" : "#181a20";
+        drawRoundedRect(ctx, -11.5, 4, 23, 10, 3);
         ctx.fill();
-        ctx.strokeStyle = flash ? "#fff" : "#e3b642";
-        ctx.lineWidth = 2.5;
+        ctx.strokeStyle = ink;
+        ctx.lineWidth = 1.2;
+        ctx.stroke();
+        // Flanking hip tasset armor plates
+        ctx.fillStyle = flash ? "#fff" : armor.greaveBack;
+        ctx.fillRect(-13, 6, 5, 7);
+        ctx.fillRect(8, 6, 5, 7);
+        // Triangular armored codpiece / pelvis guard
+        ctx.fillStyle = flash ? "#fff" : armor.torso;
+        ctx.beginPath();
+        ctx.moveTo(-4.8, 5.5);
+        ctx.lineTo(5.6, 5.5);
+        ctx.lineTo(3.2, 14.5);
+        ctx.lineTo(0.4, 16.5);
+        ctx.lineTo(-2.4, 14.5);
+        ctx.closePath();
+        ctx.fill();
+        ctx.strokeStyle = ink;
+        ctx.lineWidth = 1.2;
         ctx.stroke();
 
-        // Equipped weapon arm: Bolter / Melta Gun / Chainsword
+        // ---- 4. FAR (LEADING) PRIMARIS PAULDRON (behind chest/gorget) ----
+        drawAstartesPauldron(11.5, -13.5, -1, armor.pauldronBack, false);
+
+        // ---- 5. BROAD V-SHAPED TORSO / BREASTPLATE & GORGET ----
+        ctx.fillStyle = flash ? "#fff" : armor.torso;
+        ctx.beginPath();
+        ctx.moveTo(-14.5, -17.5);
+        ctx.lineTo(14.5, -17.5);
+        ctx.lineTo(12.2, 1.5);
+        ctx.lineTo(8.5, 6.2);
+        ctx.lineTo(-8.5, 6.2);
+        ctx.lineTo(-12.2, 1.5);
+        ctx.closePath();
+        ctx.fill();
+        if (!flash) {
+          ctx.fillStyle = "rgba(255, 255, 255, 0.1)";
+          ctx.beginPath();
+          ctx.moveTo(-11, -15.5);
+          ctx.lineTo(11, -15.5);
+          ctx.lineTo(9, -6);
+          ctx.lineTo(-9, -6);
+          ctx.closePath();
+          ctx.fill();
+        }
+        ctx.strokeStyle = ink;
+        ctx.lineWidth = 1.6;
+        ctx.stroke();
+
+        // Belt & buckle
+        if (!flash) {
+          ctx.fillStyle = "#2b2019";
+          ctx.fillRect(-10.5, 4.0, 21, 3.6);
+          ctx.fillStyle = goldTrim;
+          ctx.fillRect(-3.2, 3.4, 6.4, 4.8);
+          ctx.strokeStyle = ink;
+          ctx.lineWidth = 0.9;
+          ctx.strokeRect(-3.2, 3.4, 6.4, 4.8);
+        }
+
+        // Prominent sculpted golden winged Imperialis across the chest
+        if (!flash) {
+          ctx.save();
+          ctx.translate(1.2, -9.5);
+          ctx.fillStyle = goldTrim;
+          ctx.strokeStyle = ink;
+          ctx.lineWidth = 0.9;
+          for (const side of [-1, 1]) {
+            ctx.beginPath();
+            ctx.moveTo(side * 2.2, -0.5);
+            ctx.lineTo(side * 11.2, -4.6);
+            ctx.lineTo(side * 9.8, -1.6);
+            ctx.lineTo(side * 10.6, -0.4);
+            ctx.lineTo(side * 8.4, 1.4);
+            ctx.lineTo(side * 6.0, 2.2);
+            ctx.lineTo(side * 2.2, 1.5);
+            ctx.closePath();
+            ctx.fill();
+            ctx.stroke();
+          }
+          // Center skull/gem boss
+          ctx.fillStyle = goldLight;
+          ctx.beginPath();
+          ctx.arc(0, 0.2, 2.6, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+          ctx.fillStyle = armor.chestGem;
+          ctx.beginPath();
+          ctx.arc(0, 0.2, 1.1, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+        }
+
+        // Curved raised Mk X gorget collar framing the lower helmet
+        ctx.fillStyle = flash ? "#fff" : armor.torso;
+        ctx.beginPath();
+        ctx.moveTo(-10.5, -18.5);
+        ctx.quadraticCurveTo(0, -13.0, 10.5, -18.5);
+        ctx.lineTo(9.0, -14.2);
+        ctx.quadraticCurveTo(0, -9.8, -9.0, -14.2);
+        ctx.closePath();
+        ctx.fill();
+        ctx.strokeStyle = ink;
+        ctx.lineWidth = 1.25;
+        ctx.stroke();
+
+        // ---- 6. MARK X PRIMARIS HELMET ----
+        ctx.save();
+        ctx.translate(0.5, -26.5);
+        // Side ear-sensor pods & black neck cables
+        ctx.fillStyle = flash ? "#fff" : "#181a20";
+        ctx.fillRect(-9.2, 2.2, 3.2, 5.2);
+        ctx.fillRect(6.2, 2.2, 3.2, 5.2);
+        ctx.fillStyle = flash ? "#fff" : armor.pauldronBack;
+        ctx.fillRect(-10.2, -1.8, 2.4, 4.8);
+        ctx.fillRect(7.8, -1.8, 2.4, 4.8);
+
+        // Angular domed Primaris helmet shell
+        ctx.fillStyle = flash ? "#fff" : armor.helmet;
+        ctx.beginPath();
+        ctx.moveTo(-7.8, 4.2);
+        ctx.quadraticCurveTo(-8.8, -6.2, -2.5, -9.0);
+        ctx.lineTo(3.2, -9.0);
+        ctx.quadraticCurveTo(8.8, -5.8, 8.2, 4.2);
+        ctx.lineTo(4.2, 8.2);
+        ctx.lineTo(-3.6, 8.2);
+        ctx.closePath();
+        ctx.fill();
+        if (!flash) {
+          ctx.fillStyle = "rgba(255, 255, 255, 0.16)";
+          ctx.beginPath();
+          ctx.ellipse(0.5, -5.5, 4.4, 2.2, 0, 0, Math.PI * 2);
+          ctx.fill();
+          // Central helmet ridge crest
+          ctx.strokeStyle = armor.torsoStroke;
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.moveTo(0.2, -8.8);
+          ctx.lineTo(0.2, -2.8);
+          ctx.stroke();
+        }
+        ctx.strokeStyle = ink;
+        ctx.lineWidth = 1.4;
+        ctx.stroke();
+
+        // Sculpted vox-grille snout, angry slanted lenses & vents
+        if (!flash) {
+          // Dark visor recess & two angry slanted eye lenses
+          ctx.fillStyle = armor.visorBg;
+          ctx.beginPath();
+          ctx.moveTo(-5.0, -2.2);
+          ctx.lineTo(0.4, -0.6);
+          ctx.lineTo(6.2, -2.2);
+          ctx.lineTo(5.6, 0.8);
+          ctx.lineTo(0.4, 1.4);
+          ctx.lineTo(-4.4, 0.8);
+          ctx.closePath();
+          ctx.fill();
+
+          ctx.fillStyle = armor.visor;
+          // Left lens
+          ctx.beginPath();
+          ctx.moveTo(-4.2, -1.5);
+          ctx.lineTo(-0.3, -0.3);
+          ctx.lineTo(-1.0, 0.7);
+          ctx.lineTo(-3.8, 0.3);
+          ctx.closePath();
+          ctx.fill();
+          // Right lens
+          ctx.beginPath();
+          ctx.moveTo(5.4, -1.5);
+          ctx.lineTo(1.2, -0.3);
+          ctx.lineTo(1.8, 0.7);
+          ctx.lineTo(4.9, 0.3);
+          ctx.closePath();
+          ctx.fill();
+
+          // Trapezoidal vox-grille snout with 3 slanted dark vents
+          ctx.fillStyle = armor.pauldronBack;
+          ctx.beginPath();
+          ctx.moveTo(-2.6, 2.2);
+          ctx.lineTo(3.8, 2.2);
+          ctx.lineTo(4.6, 7.6);
+          ctx.lineTo(-3.4, 7.6);
+          ctx.closePath();
+          ctx.fill();
+          ctx.strokeStyle = ink;
+          ctx.lineWidth = 1.0;
+          ctx.stroke();
+          ctx.fillStyle = armor.grill;
+          for (let vi = 0; vi < 3; vi++) {
+            ctx.fillRect(-1.8, 3.0 + vi * 1.5, 4.8, 0.85);
+          }
+        }
+        ctx.restore();
+
+        // ---- 7. NEAR (TRAILING) PRIMARIS PAULDRON + ARMORED UPPER ARM ----
+        // Curved armored upper arm plate bridging shoulder to weapon gauntlet
+        ctx.fillStyle = flash ? "#fff" : armor.pauldronFront;
+        ctx.beginPath();
+        ctx.moveTo(-14, -7);
+        ctx.quadraticCurveTo(-15.5, 1, -6, 2.5);
+        ctx.lineTo(4, -2);
+        ctx.lineTo(3, -8.5);
+        ctx.closePath();
+        ctx.fill();
+        ctx.strokeStyle = ink;
+        ctx.lineWidth = 1.25;
+        ctx.stroke();
+
+        drawAstartesPauldron(-11.5, -13.5, 1, armor.pauldronFront, true);
+
+        // ---- 8. EQUIPPED WEAPON ARM: Bolt Rifle / Flamer / Plasma / Melta / Sword ----
         if (p.weapon === "bolter") {
           ctx.save();
-          ctx.translate(6, -6);
+          ctx.translate(4, -3.5);
           const aim = getBossCockpitAim(cx, p.y + 20, p.facing);
           if (aim) {
             const worldAim = Math.atan2(aim.bcy - (p.y + 20), (aim.bcx - cx) * p.facing);
             ctx.rotate(Math.max(-1.05, Math.min(0.25, worldAim)));
           }
-          // Front gauntlet
+
+          // Rear firing gauntlet
           ctx.fillStyle = flash ? "#fff" : armor.gauntlet;
-          drawRoundedRect(ctx, 0, -4, 13, 9, 3);
+          drawRoundedRect(ctx, -3, -2, 10, 8.5, 2.5);
           ctx.fill();
-          // Bolter body (dark gunmetal + chapter casing)
-          ctx.fillStyle = flash ? "#fff" : "#2f3338";
-          ctx.fillRect(8, -8, 28, 12);
-          ctx.fillStyle = flash ? "#fff" : armor.bolterCase;
-          ctx.fillRect(10, -7, 16, 6);
-          // Gold eagle trim & magazine
-          ctx.fillStyle = flash ? "#fff" : "#d4a637";
-          ctx.fillRect(16, -6, 6, 3);
-          ctx.fillStyle = flash ? "#fff" : "#222426";
-          ctx.fillRect(16, 4, 7, 10);
-          // Barrel muzzle
-          ctx.fillStyle = flash ? "#fff" : "#1a1c1e";
-          ctx.fillRect(36, -6, 6, 7);
+          ctx.strokeStyle = ink;
+          ctx.lineWidth = 1.1;
+          ctx.stroke();
+
+          // Curved ribbed steel box magazine
+          ctx.fillStyle = flash ? "#fff" : "#7c838c";
+          ctx.beginPath();
+          ctx.moveTo(11, 3);
+          ctx.lineTo(17.5, 3);
+          ctx.quadraticCurveTo(19.5, 10.5, 21.5, 13.5);
+          ctx.lineTo(14.5, 14.5);
+          ctx.quadraticCurveTo(12.2, 10, 11, 3);
+          ctx.closePath();
+          ctx.fill();
+          ctx.strokeStyle = ink;
+          ctx.lineWidth = 1.1;
+          ctx.stroke();
+          if (!flash) {
+            ctx.strokeStyle = "#484d54";
+            ctx.lineWidth = 0.9;
+            ctx.beginPath();
+            ctx.moveTo(14.5, 4.5);
+            ctx.quadraticCurveTo(16.2, 10, 17.8, 13.2);
+            ctx.stroke();
+          }
+
+          // Dark gunmetal Bolt Rifle receiver & vented lower handguard
+          ctx.fillStyle = flash ? "#fff" : "#282c33";
+          ctx.beginPath();
+          ctx.moveTo(1, -6.5);
+          ctx.lineTo(38, -6.5);
+          ctx.lineTo(40, -4.5);
+          ctx.lineTo(40, 3.0);
+          ctx.lineTo(20, 4.2);
+          ctx.lineTo(10, 4.2);
+          ctx.lineTo(1, 2.0);
+          ctx.closePath();
+          ctx.fill();
+          ctx.strokeStyle = ink;
+          ctx.lineWidth = 1.3;
+          ctx.stroke();
+
+          if (!flash) {
+            // Chapter-tinted upper casing accent & silver charging handle port
+            ctx.fillStyle = armor.bolterCase;
+            ctx.fillRect(4, -5.2, 13, 3.4);
+            ctx.fillStyle = "#9aa2ab";
+            ctx.fillRect(9.5, -5.2, 5.5, 3.0);
+
+            // Top picatinny rail teeth
+            ctx.fillStyle = "#525861";
+            ctx.fillRect(19, -8.3, 15, 2.0);
+            ctx.fillStyle = "#181a1f";
+            for (let rt = 0; rt < 5; rt++) {
+              ctx.fillRect(20.2 + rt * 2.8, -8.4, 1.3, 2.1);
+            }
+
+            // Cylindrical top scope with glowing red front lens
+            ctx.fillStyle = "#3a3e45";
+            drawRoundedRect(ctx, 11.5, -13.2, 15.5, 5.2, 2.2);
+            ctx.fill();
+            ctx.strokeStyle = ink;
+            ctx.lineWidth = 1.0;
+            ctx.stroke();
+            ctx.fillStyle = "#1c1f24";
+            ctx.fillRect(24.5, -12.6, 3.0, 4.0);
+            ctx.fillStyle = "#ff3b30";
+            ctx.beginPath();
+            ctx.ellipse(27.0, -10.6, 1.1, 1.7, 0, 0, Math.PI * 2);
+            ctx.fill();
+
+            // Golden winged skull emblem on the side of the casing
+            ctx.fillStyle = goldTrim;
+            ctx.beginPath();
+            ctx.moveTo(22.5, -2.5);
+            ctx.lineTo(31.5, -4.0);
+            ctx.lineTo(30.0, -0.5);
+            ctx.lineTo(24.0, 0.2);
+            ctx.closePath();
+            ctx.fill();
+            ctx.fillStyle = goldLight;
+            ctx.beginPath();
+            ctx.arc(31.2, -1.8, 1.6, 0, Math.PI * 2);
+            ctx.fill();
+
+            // Lower vented handguard slots
+            ctx.fillStyle = "#13151a";
+            for (let vt = 0; vt < 4; vt++) {
+              ctx.fillRect(21.5 + vt * 3.4, 1.2, 2.0, 2.2);
+            }
+          }
+
+          // Chunky heavy muzzle barrel
+          ctx.fillStyle = flash ? "#fff" : "#5a6069";
+          ctx.fillRect(39.5, -3.8, 4.2, 5.0);
+          ctx.strokeStyle = ink;
+          ctx.lineWidth = 1.0;
+          ctx.strokeRect(39.5, -3.8, 4.2, 5.0);
+          if (!flash) {
+            ctx.fillStyle = "#101216";
+            ctx.beginPath();
+            ctx.arc(43.2, -1.3, 1.4, 0, Math.PI * 2);
+            ctx.fill();
+          }
+
+          // Supporting off-hand gauntlet gripping under the forend
+          ctx.fillStyle = flash ? "#fff" : armor.gauntlet;
+          drawRoundedRect(ctx, 21.5, 2.5, 8.5, 5.8, 2.2);
+          ctx.fill();
+          ctx.strokeStyle = ink;
+          ctx.lineWidth = 1.0;
+          ctx.stroke();
+
           if (p.muzzleFlashTimer > 0) {
             ctx.fillStyle = "#fff5b8";
             ctx.beginPath();
-            ctx.arc(45, -2.5, 7, 0, Math.PI * 2);
+            ctx.arc(47.5, -1.3, 7.5, 0, Math.PI * 2);
             ctx.fill();
           }
           ctx.restore();
@@ -8806,7 +9287,7 @@
             : [
                 { key: "A / D  ← / →", label: "Move" },
                 { key: "SPACE", label: "Attack / Fire" },
-                { key: "SHIFT", label: "Dash / Dodge" },
+                { key: "SHIFT / 2× A,D", label: "Dash / Dodge" },
                 { key: "ENTER", label: ch.special.titleLabel }
               ];
 
