@@ -103,6 +103,12 @@
       const ORK_DEATH_TIME = 0.5;
       const ORK_DAMAGE = 1;
 
+      // Extra-rare Red Berserker Ork tuning — regular Ork design, red skin, 2x speed, 3x attack speed, Big Ork HP
+      const BERSERKER_SPAWN_CHANCE = 1 / 45;
+      const BERSERKER_SPEED_MULT = 2.0;
+      const BERSERKER_WINDUP = +(ORK_WINDUP / 3).toFixed(3);
+      const BERSERKER_ATTACK_COOLDOWN = +(ORK_ATTACK_COOLDOWN / 3).toFixed(2);
+
       // Gretchin (Grot) tuning — small, fast, spawns in Level 4
       const GRETCHIN_W = 28;
       const GRETCHIN_H = 38;
@@ -214,11 +220,11 @@
       const LEVEL_ENEMY_MULTIPLIER = 1.5;
       const LEVEL_SPAWN_RATE_MULTIPLIER = 1.2; // +20% spawn rate each level starting at Level 2
       const LEVEL_DEFS = [
-        { name: "LEVEL 1", maxAlive: 12, bigOrkChance: 0,    tankChance: 0,                 gretchinChance: 0 },
-        { name: "LEVEL 2", maxAlive: 16, bigOrkChance: 0.2,  tankChance: 0,                 gretchinChance: 0 },
-        { name: "LEVEL 3", maxAlive: 20, bigOrkChance: 0.2,  tankChance: TANK_SPAWN_CHANCE, gretchinChance: 0 },
-        { name: "LEVEL 4", maxAlive: 22, bigOrkChance: 0.18, tankChance: TANK_SPAWN_CHANCE, gretchinChance: 0.35 },
-        { name: "LEVEL 5", maxAlive: 24, bigOrkChance: 0.2,  tankChance: TANK_SPAWN_CHANCE, gretchinChance: 0.35, hasBoss: true, totalMult: 0.5 }
+        { name: "LEVEL 1", maxAlive: 12, bigOrkChance: 0,    tankChance: 0,                 berserkerChance: 0,                      gretchinChance: 0 },
+        { name: "LEVEL 2", maxAlive: 16, bigOrkChance: 0.2,  tankChance: 0,                 berserkerChance: BERSERKER_SPAWN_CHANCE, gretchinChance: 0 },
+        { name: "LEVEL 3", maxAlive: 20, bigOrkChance: 0.2,  tankChance: TANK_SPAWN_CHANCE, berserkerChance: BERSERKER_SPAWN_CHANCE, gretchinChance: 0 },
+        { name: "LEVEL 4", maxAlive: 22, bigOrkChance: 0.18, tankChance: TANK_SPAWN_CHANCE, berserkerChance: BERSERKER_SPAWN_CHANCE, gretchinChance: 0.35 },
+        { name: "LEVEL 5", maxAlive: 24, bigOrkChance: 0.2,  tankChance: TANK_SPAWN_CHANCE, berserkerChance: BERSERKER_SPAWN_CHANCE, gretchinChance: 0.35, hasBoss: true, totalMult: 0.5 }
       ];
       const LEVELS = LEVEL_DEFS.map((def, idx) => ({
         ...def,
@@ -277,7 +283,9 @@
           tankPickupWeightMult: 1.0,  // tank pickup drop weight multiplier
           bigOrkStunResistant: false, // Big Orks can be stunned/interrupted normally
           bossHealthWeightMult: 1.0,  // health pickup drop weight multiplier during final boss
-          shieldDurationDelta: 0      // seconds added to SHIELD_DURATION (7s)
+          shieldDurationDelta: 0,     // seconds added to SHIELD_DURATION (7s)
+          bigOrkBulletDmg: 1,         // Big Ork shoota projectile damage
+          berserkerDmg: 1             // Red Berserker melee damage per hit
         },
         {
           id: "commander",
@@ -291,7 +299,9 @@
           tankPickupWeightMult: 0.5,  // tank pickup spawns half as often
           bigOrkStunResistant: true,  // Big Orks cannot be stun-locked
           bossHealthWeightMult: 1.0,  // normal health pickup rate on final boss
-          shieldDurationDelta: -2     // shield lasts 2s less (5s)
+          shieldDurationDelta: -2,    // shield lasts 2s less (5s)
+          bigOrkBulletDmg: 1,         // Big Ork shoota projectile damage (1 on Hard)
+          berserkerDmg: 1             // Red Berserker melee damage per hit (1 on Hard)
         },
         {
           id: "chapter_master",
@@ -305,7 +315,9 @@
           tankPickupWeightMult: 0.5,  // tank pickup spawns half as often
           bigOrkStunResistant: true,  // Big Orks cannot be stun-locked
           bossHealthWeightMult: 0.5,  // health spawns half as frequently on final boss
-          shieldDurationDelta: -4     // shield lasts 4s less (3s)
+          shieldDurationDelta: -4,    // shield lasts 4s less (3s)
+          bigOrkBulletDmg: 2,         // Big Ork shoota projectile damage (2 on Very Hard)
+          berserkerDmg: 2             // Red Berserker melee damage per hit (2 on Very Hard)
         }
       ];
       let difficultyIndex = 0; // Default: Veteran (Normal)
@@ -1244,6 +1256,11 @@
         { skin: "#68b033", dark: "#3f701d", highlight: "#90d957" }
       ];
 
+      const BERSERKER_RED_PALETTES = [
+        { skin: "#c4241b", dark: "#75120d", highlight: "#f04c3e" },
+        { skin: "#b01c18", dark: "#660d0b", highlight: "#e03e34" }
+      ];
+
       function createOrk(x, y, droppingFromTop, kind = "normal") {
         // Support boolean true as "big" for backward compatibility
         if (kind === true) kind = "big";
@@ -1252,6 +1269,7 @@
         const isBig = kind === "big";
         const isTank = kind === "tank";
         const isGretchin = kind === "gretchin";
+        const isBerserker = kind === "berserker";
         const scale = isTank
           ? 1.0 + Math.random() * 0.05
           : isBig
@@ -1267,7 +1285,9 @@
           ? BIG_ORK_GREEN_PALETTES
           : isGretchin
             ? GRETCHIN_GREEN_PALETTES
-            : ORK_GREEN_PALETTES;
+            : isBerserker
+              ? BERSERKER_RED_PALETTES
+              : ORK_GREEN_PALETTES;
         const palette = palettes[Math.floor(Math.random() * palettes.length)];
         const speed = isTank
           ? TANK_SPEED_MIN + Math.random() * (TANK_SPEED_MAX - TANK_SPEED_MIN)
@@ -1275,8 +1295,10 @@
             ? BIG_ORK_SPEED_MIN + Math.random() * (BIG_ORK_SPEED_MAX - BIG_ORK_SPEED_MIN)
             : isGretchin
               ? GRETCHIN_SPEED_MIN + Math.random() * (GRETCHIN_SPEED_MAX - GRETCHIN_SPEED_MIN)
-              : 90 + Math.random() * 50;
-        const maxHp = isTank ? TANK_HP : isBig ? BIG_ORK_HP : isGretchin ? GRETCHIN_HP : ORK_MAX_HP;
+              : isBerserker
+                ? (90 + Math.random() * 50) * BERSERKER_SPEED_MULT
+                : 90 + Math.random() * 50;
+        const maxHp = isTank ? TANK_HP : (isBig || isBerserker) ? BIG_ORK_HP : isGretchin ? GRETCHIN_HP : ORK_MAX_HP;
 
         return {
           id: nextOrkId++,
@@ -1284,6 +1306,7 @@
           big: isBig,
           tank: isTank,
           gretchin: isGretchin,
+          berserker: isBerserker,
           x,
           y: droppingFromTop ? y : GROUND_Y - h,
           w,
@@ -1954,10 +1977,11 @@
         if (allowSpecial) {
           const roll = Math.random();
           if (lvl.tankChance > 0 && roll < lvl.tankChance) kind = "tank";
-          else if (lvl.bigOrkChance > 0 && roll < lvl.tankChance + lvl.bigOrkChance) kind = "big";
+          else if (lvl.berserkerChance > 0 && roll < lvl.tankChance + lvl.berserkerChance) kind = "berserker";
+          else if (lvl.bigOrkChance > 0 && roll < lvl.tankChance + lvl.berserkerChance + lvl.bigOrkChance) kind = "big";
           else if (
             lvl.gretchinChance > 0 &&
-            roll < lvl.tankChance + lvl.bigOrkChance + lvl.gretchinChance
+            roll < lvl.tankChance + lvl.berserkerChance + lvl.bigOrkChance + lvl.gretchinChance
           ) {
             kind = "gretchin";
           }
@@ -3143,7 +3167,8 @@
           player.x += player.vx * dt;
           player.x = Math.max(0, Math.min(WORLD_WIDTH - player.w, player.x));
 
-          // Red afterimage trail particles
+          // Chapter-colored afterimage trail particles
+          const dashCols = CHAPTERS[chapterIndex].dashColors;
           player.dashTrailAccum += dt;
           while (player.dashTrailAccum >= 0.02) {
             player.dashTrailAccum -= 0.02;
@@ -3155,7 +3180,7 @@
               life: 0.22,
               size: 14,
               endSize: 2,
-              color: Math.random() < 0.5 ? "#d91e1e" : "#ff6a2b",
+              color: Math.random() < 0.5 ? dashCols[0] : dashCols[1],
               alpha: 0.55,
               shape: "afterimage"
             });
@@ -3198,7 +3223,7 @@
           player.dashTrailAccum = 0;
           camera.addShake(0.1, 3.5);
           SFX.play("dash");
-          spawnFloatingText(player.x + player.w * 0.5, player.y - 12, "DASH!", "#ff9955");
+          spawnFloatingText(player.x + player.w * 0.5, player.y - 12, "DASH!", CHAPTERS[chapterIndex].dashColors[1]);
           return;
         }
 
@@ -3920,19 +3945,31 @@
             : o.gretchin
               ? GRETCHIN_ATTACK_RANGE
               : ORK_ATTACK_RANGE + (o.w - ORK_BASE_W) * 0.4) + extraPlayerHalf;
-          const windupDur = o.big ? BIG_ORK_WINDUP : o.gretchin ? GRETCHIN_WINDUP : ORK_WINDUP;
+          const windupDur = o.big
+            ? BIG_ORK_WINDUP
+            : o.berserker
+              ? BERSERKER_WINDUP
+              : o.gretchin
+                ? GRETCHIN_WINDUP
+                : ORK_WINDUP;
           const meleeDmg = o.big
             ? Math.round(BIG_ORK_DAMAGE * getDifficulty().largeEnemyDmgMult)
+            : o.berserker
+              ? getDifficulty().berserkerDmg
+              : o.gretchin
+                ? GRETCHIN_DAMAGE
+                : ORK_DAMAGE;
+          const attackCd = o.berserker
+            ? BERSERKER_ATTACK_COOLDOWN
             : o.gretchin
-              ? GRETCHIN_DAMAGE
-              : ORK_DAMAGE;
-          const attackCd = o.gretchin ? GRETCHIN_ATTACK_COOLDOWN : ORK_ATTACK_COOLDOWN;
+              ? GRETCHIN_ATTACK_COOLDOWN
+              : ORK_ATTACK_COOLDOWN;
 
           if (o.windupTimer > 0) {
             // Wind-up raised arm before strike
             o.windupTimer -= dt;
             if (o.windupTimer <= 0) {
-              o.attackSwingTimer = o.gretchin ? 0.16 : 0.24;
+              o.attackSwingTimer = o.berserker ? 0.12 : o.gretchin ? 0.16 : 0.24;
               o.attackCooldown = attackCd;
               const verticalClose = Math.abs((o.y + o.h) - (player.y + player.h)) < 56;
               if (absDist <= attackReach + 24 && verticalClose) {
@@ -3951,7 +3988,7 @@
                 y: muzzleY,
                 vx: o.facing * BULLET_SPEED,
                 life: 2.0,
-                damage: Math.round(BULLET_DAMAGE * getDifficulty().largeEnemyDmgMult),
+                damage: getDifficulty().bigOrkBulletDmg,
                 rx: 7,
                 ry: 3,
                 kind: "bullet"
@@ -8175,7 +8212,8 @@
             hudReady: "#d9731a",
             hudCharge: "#5c3412",
             auraRgb: "255, 160, 40"
-          }
+          },
+          dashColors: ["#d91e1e", "#ff6a2b"]
         },
         {
           id: "ultra",
@@ -8219,7 +8257,8 @@
             hudReady: "#1f75db",
             hudCharge: "#0f3466",
             auraRgb: "90, 200, 255"
-          }
+          },
+          dashColors: ["#1f6fe5", "#66c2ff"]
         },
         {
           id: "dark",
@@ -8263,7 +8302,8 @@
             hudReady: "#1d9e48",
             hudCharge: "#0b3d1c",
             auraRgb: "45, 240, 105"
-          }
+          },
+          dashColors: ["#1a8f3e", "#52e685"]
         }
       ];
 
