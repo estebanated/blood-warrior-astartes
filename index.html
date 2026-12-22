@@ -9533,6 +9533,30 @@
           ctx.fillStyle = "#ffe57a";
           ctx.fillText(prompt, cx, 389);
         }
+
+        // Selected difficulty shown at the bottom of the Victory screen
+        const diff = getDifficulty();
+        const diffY = CANVAS_H - 52;
+        ctx.textAlign = "center";
+        if (diff.id === "chapter_master") {
+          const diffText = "DIFFICULTY: ✦ CHAPTER MASTER ✦";
+          ctx.font = "bold 17px 'Palatino Linotype', Georgia, 'Times New Roman', serif";
+          ctx.fillStyle = "#1a0402";
+          ctx.fillText(diffText, cx + 1.5, diffY + 1.5);
+          const diffGrad = ctx.createLinearGradient(cx, diffY - 14, cx, diffY + 4);
+          diffGrad.addColorStop(0, "#fff7cf");
+          diffGrad.addColorStop(0.55, "#f5c644");
+          diffGrad.addColorStop(1, "#b67412");
+          ctx.fillStyle = diffGrad;
+          ctx.fillText(diffText, cx, diffY);
+        } else {
+          const diffText = `DIFFICULTY: ${diff.label}`;
+          ctx.font = "bold 16px Impact, 'Times New Roman', serif";
+          ctx.fillStyle = "#120604";
+          ctx.fillText(diffText, cx + 1.5, diffY + 1.5);
+          ctx.fillStyle = diff.id === "commander" ? "#ffb26b" : "#e8d098";
+          ctx.fillText(diffText, cx, diffY);
+        }
       }
 
       // ============================================================
