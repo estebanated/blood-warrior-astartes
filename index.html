@@ -191,18 +191,20 @@
       const EVAPORATE_DURATION = 0.65;
       const PANCAKE_DURATION = 1.6;
 
-      // Heavy Flamer (Blood Angels heavy weapon): gouts of fire that burn over a short cone
+      // Heavy Flamer (Blood Angels heavy weapon): streams fire outward & ignites enemies over 2s
       const FLAMER_AMMO = 6;
       const FLAMER_COOLDOWN = 0.55;
       const FLAMER_RANGE = 210;
-      const FLAMER_DURATION = 0.45;   // each gout lasts this long and follows the player
-      const FLAMER_TICK = 0.15;       // damage tick interval during a gout (3 ticks)
-      const FLAMER_TICK_DAMAGE = 1.5; // 4.5 per full gout: kills small, Gretchin & Big Orks; half a Tank
-      const CHAR_DURATION = 0.9;      // charred-to-ash death animation
+      const FLAMER_DURATION = 0.55;         // each gout streams outward over 0.16s and holds to full range
+      const FLAMER_INIT_DAMAGE = 0.5;       // 1/2 damage to weakest (1 HP) enemies on initial hit
+      const FLAMER_BURN_DURATION = 2.0;     // enemies continue burning for 2 seconds after hit
+      const FLAMER_BURN_TICK = 0.4;         // 5 burn ticks over 2.0s
+      const FLAMER_BURN_TICK_DAMAGE = 0.8;  // 0.5 + 5*0.8 = 4.5 total per full burn
+      const CHAR_DURATION = 0.9;            // charred-to-ash death animation
 
-      // Plasma Pistol (Dark Angels heavy weapon): overcharged plasma bolt that melts enemies
-      const PLASMA_AMMO = 8;
-      const PLASMA_COOLDOWN = 0.35;
+      // Plasma Pistol (Dark Angels heavy weapon): overcharged cyan-blue plasma bolt that melts enemies
+      const PLASMA_AMMO = 12;
+      const PLASMA_COOLDOWN = BOLTER_COOLDOWN; // fires as fast as the Bolter
       const PLASMA_SPEED = 640;
       const PLASMA_DAMAGE = 5;        // one-shots everything except Tanks (9 HP)
       const MELT_DURATION = 0.9;      // melting death animation
@@ -243,7 +245,8 @@
       const BOSS_POWER_SWORD_DELAY = 12.0;
       const BOSS_EXPLODE_TIME = 2.4;   // seconds of chained explosions before the wreck bursts apart
       const BOSS_VICTORY_DELAY = 2.6;  // seconds to watch wreckage fly before Victory screen
-      const BOSS_FLAMER_TICK_DAMAGE = 2;
+      const BOSS_FLAMER_INIT_DAMAGE = 0.5;
+      const BOSS_FLAMER_BURN_TICK_DAMAGE = 0.5; // 0.5 + 5*0.5 = 3.0 total per full burn (half of previous 6)
       const BOSS_PLASMA_DAMAGE = 6;
 
       // Per-chapter player characteristics (index matches CHAPTERS / chapterIndex)
@@ -322,7 +325,7 @@
         tank_fire:         { src: "sfx/tank_fire.wav",         vol: 0.6,  poolSize: 3 },
         tank_aoe:          { src: "sfx/tank_aoe.wav",          vol: 0.68, poolSize: 3 },
         bolter:            { src: "sfx/bolter.wav",            vol: 0.5,  poolSize: 8 },
-        melta:             { src: "sfx/melta.wav",             vol: 0.66, poolSize: 2 },
+        melta:             { src: "sfx/melta.wav",             vol: 0.66, poolSize: 6 },
         evaporate:         { src: "sfx/evaporate.wav",         vol: 0.52, poolSize: 4 },
         trapdoor:          { src: "sfx/trapdoor.wav",          vol: 0.42, poolSize: 3 },
         pickup_medkit:     { src: "sfx/pickup_medkit.wav",     vol: 0.52, poolSize: 2 },
@@ -1262,6 +1265,8 @@
           charred: false,
           melting: false,
           pancaked: false,
+          burnTimer: 0,
+          burnTickTimer: 0,
           deathTimer: 0,
           fallDir: 1,
           countedDead: false
@@ -2310,7 +2315,9 @@
           stompHitDone: false,
           dying: false,
           deathTimer: 0,
-          deadDone: false
+          deadDone: false,
+          burnTimer: 0,
+          burnTickTimer: 0
         };
       }
 
@@ -2386,6 +2393,32 @@
         const absDist = Math.abs(distX);
 
         if (boss.hitFlash > 0) boss.hitFlash = Math.max(0, boss.hitFlash - dt);
+
+        if (!boss.dying && boss.state !== "entering" && boss.burnTimer > 0) {
+          boss.burnTimer = Math.max(0, boss.burnTimer - dt);
+          boss.burnTickTimer -= dt;
+          if (Math.random() < 0.65) {
+            const isSmoke = Math.random() < 0.28;
+            spawnParticle({
+              x: boss.x + 18 + Math.random() * (boss.w - 36),
+              y: boss.y + boss.h * (0.35 + Math.random() * 0.55),
+              vx: (Math.random() - 0.5) * 35,
+              vy: -55 - Math.random() * 85,
+              life: 0.3 + Math.random() * 0.22,
+              size: isSmoke ? 9 : 6 + Math.random() * 5,
+              endSize: isSmoke ? 18 : 1.5,
+              color: isSmoke ? "#4a4440" : Math.random() < 0.45 ? "#ffd24d" : "#ff6a1a",
+              gravity: -60,
+              drag: 0.94,
+              alpha: isSmoke ? 0.45 : 0.9
+            });
+          }
+          if (boss.burnTickTimer <= 0) {
+            boss.burnTickTimer += FLAMER_BURN_TICK;
+            damageBoss(BOSS_FLAMER_BURN_TICK_DAMAGE, boss.x + boss.w * 0.5, boss.y + boss.h * 0.65, "flamer");
+            if (boss.dying) boss.burnTimer = 0;
+          }
+        }
 
         if (boss.dying) {
           boss.deathTimer += dt;
@@ -3197,7 +3230,7 @@
             const my = player.y + 30;
             player.meleeCooldown = FLAMER_COOLDOWN;
             player.muzzleFlashTimer = 0.2;
-            flameGouts.push({ life: FLAMER_DURATION, maxLife: FLAMER_DURATION, tickTimer: 0 });
+            flameGouts.push({ life: FLAMER_DURATION, maxLife: FLAMER_DURATION, hitIds: new Set(), bossHit: false });
             SFX.play("inferno", 0.55);
             camera.addShake(0.12, 4);
             spawnFloatingText(mx + player.facing * 70, my - 26, "FLAMER!", "#ffa040");
@@ -3223,59 +3256,7 @@
               rx: 10,
               ry: 8
             });
-            const pColors = ["#ffffff", "#bfe6ff", "#6fb6ff", "#b46bff"];
-            for (let m = 0; m < 10; m++) {
-              spawnParticle({
-                x: mx,
-                y: my,
-                vx: player.facing * (110 + Math.random() * 140),
-                vy: (Math.random() - 0.5) * 100,
-                life: 0.1 + Math.random() * 0.08,
-                size: 3.5 + Math.random() * 3,
-                endSize: 0.5,
-                color: pColors[m % pColors.length],
-                alpha: 0.95
-              });
-            }
-            SFX.play("melta", 0.45);
-            camera.addShake(0.08, 3);
-            player.weaponAmmo--;
-            if (player.weaponAmmo <= 0) {
-              player.weapon = "sword";
-              player.weaponAmmo = 0;
-            }
-          } else if (player.weapon === "flamer") {
-            const mx = player.x + (player.facing === 1 ? player.w + 18 : -18);
-            const my = player.y + 30;
-            player.meleeCooldown = FLAMER_COOLDOWN;
-            player.muzzleFlashTimer = 0.2;
-            flameGouts.push({ life: FLAMER_DURATION, maxLife: FLAMER_DURATION, tickTimer: 0 });
-            SFX.play("inferno", 0.55);
-            camera.addShake(0.12, 4);
-            spawnFloatingText(mx + player.facing * 70, my - 26, "FLAMER!", "#ffa040");
-            player.weaponAmmo--;
-            if (player.weaponAmmo <= 0) {
-              player.weapon = "sword";
-              player.weaponAmmo = 0;
-            }
-          } else if (player.weapon === "plasma") {
-            const mx = player.x + (player.facing === 1 ? player.w + 14 : -14);
-            const my = player.y + 27;
-            player.meleeCooldown = PLASMA_COOLDOWN;
-            player.muzzleFlashTimer = 0.14;
-            player.plasmaRecoil = 0.18;
-            playerProjectiles.push({
-              kind: "plasma",
-              x: mx,
-              y: my,
-              vx: player.facing * PLASMA_SPEED,
-              vy: 0,
-              gravity: 0,
-              life: 1.6,
-              rx: 10,
-              ry: 8
-            });
-            const pColors = ["#ffffff", "#bfe6ff", "#6fb6ff", "#b46bff"];
+            const pColors = ["#ffffff", "#d8faff", "#4be3ff", "#1898d8"];
             for (let m = 0; m < 10; m++) {
               spawnParticle({
                 x: mx,
@@ -3656,6 +3637,36 @@
               orks.splice(i, 1);
             }
             continue;
+          }
+
+          // Ongoing burn damage over time from Heavy Flamer
+          if (o.burnTimer > 0) {
+            o.burnTimer = Math.max(0, o.burnTimer - dt);
+            o.burnTickTimer -= dt;
+            if (Math.random() < 0.55) {
+              const isSmoke = Math.random() < 0.25;
+              spawnParticle({
+                x: o.x + Math.random() * o.w,
+                y: o.y + o.h * (0.2 + Math.random() * 0.65),
+                vx: (Math.random() - 0.5) * 28,
+                vy: -50 - Math.random() * 75,
+                life: 0.26 + Math.random() * 0.18,
+                size: isSmoke ? 6 : 4 + Math.random() * 3.5,
+                endSize: isSmoke ? 13 : 1,
+                color: isSmoke ? "#4a4440" : Math.random() < 0.45 ? "#ffd24d" : "#ff6a1a",
+                gravity: -65,
+                drag: 0.94,
+                alpha: isSmoke ? 0.42 : 0.9
+              });
+            }
+            if (o.burnTickTimer <= 0) {
+              o.burnTickTimer += FLAMER_BURN_TICK;
+              damageOrk(o, FLAMER_BURN_TICK_DAMAGE, 0, 0, "flamer");
+              if (o.dying) {
+                o.burnTimer = 0;
+                continue;
+              }
+            }
           }
 
           // Keep living Orks roughly inside world bounds
@@ -4107,54 +4118,65 @@
             flameGouts.splice(i, 1);
             continue;
           }
+          const elapsed = g.maxLife - g.life;
+          const reach = Math.min(1, elapsed / 0.16);
+          const curLen = FLAMER_RANGE * reach;
           const fx = player.x + (player.facing === 1 ? player.w + 18 : -18);
           const fy = player.y + 30;
-          const flameColors = ["#fff3b0", "#ffd24d", "#ff8a1f", "#e8401a"];
-          for (let k = 0; k < 4; k++) {
+          const flameColors = ["#fff6c2", "#ffd24d", "#ff8a1f", "#e8401a", "#c92b0e"];
+          for (let k = 0; k < 5; k++) {
+            const along = Math.random() * curLen * 0.2;
+            const spd = 540 + Math.random() * 200;
             spawnParticle({
-              x: fx,
+              x: fx + player.facing * along,
               y: fy + (Math.random() - 0.5) * 6,
-              vx: player.facing * (380 + Math.random() * 160),
-              vy: (Math.random() - 0.5) * 120 - 30,
-              life: 0.3 + Math.random() * 0.15,
+              vx: player.facing * spd,
+              vy: (Math.random() - 0.5) * 115 - 24,
+              life: 0.34 + Math.random() * 0.14,
               size: 6 + Math.random() * 5,
-              endSize: 16 + Math.random() * 8,
+              endSize: 18 + Math.random() * 9,
               color: flameColors[k],
-              gravity: -90,
-              drag: 0.93,
-              alpha: 0.85
+              gravity: -85,
+              drag: 0.96,
+              alpha: 0.88
             });
           }
-          if (Math.random() < 0.35) {
+          if (Math.random() < 0.45) {
             spawnParticle({
-              x: fx + player.facing * (80 + Math.random() * 120),
-              y: fy - 10,
-              vx: player.facing * 60,
-              vy: -60 - Math.random() * 40,
-              life: 0.6,
-              size: 8,
-              endSize: 22,
+              x: fx + player.facing * curLen * (0.65 + Math.random() * 0.35),
+              y: fy - 10 + (Math.random() - 0.5) * 18,
+              vx: player.facing * 75,
+              vy: -65 - Math.random() * 45,
+              life: 0.58,
+              size: 9,
+              endSize: 24,
               color: "#4a4440",
-              gravity: -30,
+              gravity: -35,
               drag: 0.95,
-              alpha: 0.4
+              alpha: 0.42
             });
           }
-          g.tickTimer -= dt;
-          if (g.tickTimer <= 0) {
-            g.tickTimer = FLAMER_TICK;
-            const bx = player.facing === 1 ? fx : fx - FLAMER_RANGE;
-            const by = GROUND_Y - 120;
-            const bw = FLAMER_RANGE;
-            const bh = 122;
-            for (const o of orks) {
-              if (o.dying) continue;
-              if (rectsOverlap(bx, by, bw, bh, o.x, o.y, o.w, o.h)) {
-                damageOrk(o, FLAMER_TICK_DAMAGE, player.facing * 70, 0, "flamer");
+          const bx = player.facing === 1 ? fx : fx - curLen;
+          const by = GROUND_Y - 120;
+          const bw = curLen;
+          const bh = 122;
+          for (const o of orks) {
+            if (o.dying || g.hitIds.has(o.id)) continue;
+            if (rectsOverlap(bx, by, bw, bh, o.x, o.y, o.w, o.h)) {
+              g.hitIds.add(o.id);
+              damageOrk(o, FLAMER_INIT_DAMAGE, player.facing * 55, 0, "flamer");
+              if (!o.dying) {
+                o.burnTimer = FLAMER_BURN_DURATION;
+                o.burnTickTimer = FLAMER_BURN_TICK;
               }
             }
-            if (boss && !boss.dying && rectsOverlap(bx, by, bw, bh, boss.x, boss.y, boss.w, boss.h)) {
-              damageBoss(BOSS_FLAMER_TICK_DAMAGE, boss.x + boss.w * 0.5, boss.y + boss.h * 0.75, "flamer");
+          }
+          if (!g.bossHit && boss && !boss.dying && rectsOverlap(bx, by, bw, bh, boss.x, boss.y, boss.w, boss.h)) {
+            g.bossHit = true;
+            damageBoss(BOSS_FLAMER_INIT_DAMAGE, boss.x + boss.w * 0.5, boss.y + boss.h * 0.75, "flamer");
+            if (!boss.dying) {
+              boss.burnTimer = FLAMER_BURN_DURATION;
+              boss.burnTickTimer = FLAMER_BURN_TICK;
             }
           }
         }
@@ -4221,8 +4243,8 @@
               life: 0.2,
               size: 5,
               endSize: 1,
-              color: Math.random() < 0.5 ? "#6fb6ff" : "#b46bff",
-              alpha: 0.75
+              color: Math.random() < 0.5 ? "#4be3ff" : "#a8f7ff",
+              alpha: 0.78
             });
             let hit = false;
             for (const o of orks) {
@@ -4238,7 +4260,7 @@
               hit = true;
             }
             if (hit) {
-              const bColors = ["#ffffff", "#cfe9ff", "#6fb6ff", "#b46bff"];
+              const bColors = ["#ffffff", "#d8faff", "#4be3ff", "#1898d8"];
               for (let k = 0; k < 12; k++) {
                 const ang = Math.random() * Math.PI * 2;
                 const spd = 70 + Math.random() * 170;
@@ -4263,8 +4285,8 @@
                 maxRadius: 40,
                 life: 0.22,
                 maxLife: 0.22,
-                outerRgb: "150, 200, 255",
-                innerRgb: "180, 110, 255"
+                outerRgb: "80, 225, 255",
+                innerRgb: "24, 152, 216"
               });
               playerProjectiles.splice(i, 1);
             }
@@ -5069,44 +5091,128 @@
           ctx.save();
           ctx.translate(6, -6);
           ctx.rotate(-(p.plasmaRecoil || 0) * 2.2);
-          // Front gauntlet
+          const pNow = performance.now() / 160;
+          const pulse = 0.8 + 0.2 * Math.sin(pNow);
+
+          // Angled ergonomic pistol grip & trigger guard
+          ctx.fillStyle = flash ? "#fff" : "#1d1f23";
+          ctx.beginPath();
+          ctx.moveTo(4, 1);
+          ctx.lineTo(10, 1);
+          ctx.lineTo(6, 13);
+          ctx.lineTo(0, 12);
+          ctx.closePath();
+          ctx.fill();
           ctx.fillStyle = flash ? "#fff" : armor.gauntlet;
-          drawRoundedRect(ctx, 0, -4, 12, 9, 3);
+          drawRoundedRect(ctx, -1, -3, 12, 9, 3);
           ctx.fill();
-          // Compact plasma pistol body & barrel
-          ctx.fillStyle = flash ? "#fff" : "#2b2d33";
-          drawRoundedRect(ctx, 8, -7, 16, 10, 2);
+
+          // Rear chunky receiver block with weathered bronze-steel trim
+          ctx.fillStyle = flash ? "#fff" : "#25272b";
+          drawRoundedRect(ctx, 2, -10, 9, 13, 1.5);
           ctx.fill();
-          ctx.fillStyle = flash ? "#fff" : "#3a3d44";
-          ctx.fillRect(20, -6, 12, 7);
-          // Chapter casing strip
-          ctx.fillStyle = flash ? "#fff" : armor.bolterCase;
-          ctx.fillRect(10, 1, 14, 3);
-          // Ribbed plasma coil housing with 3 pulsing cells
-          const pNow = performance.now() / 120;
-          for (let ci = 0; ci < 3; ci++) {
-            const pulse = 0.6 + 0.4 * Math.sin(pNow + ci * 1.1);
-            ctx.fillStyle = flash ? "#fff" : ci === 1 ? "#b46bff" : "#6fb6ff";
-            ctx.globalAlpha = flash ? 1 : pulse;
-            ctx.fillRect(12 + ci * 5.2, -9.5, 3.8, 5);
+          ctx.strokeStyle = flash ? "#fff" : "#5c4838";
+          ctx.lineWidth = 1;
+          ctx.strokeRect(2.5, -9.5, 8, 12);
+
+          // Cylindrical dark breech drum inside upper recess
+          ctx.fillStyle = flash ? "#fff" : "#1b1d20";
+          drawRoundedRect(ctx, 9, -8.5, 7, 9, 2);
+          ctx.fill();
+          if (!flash) {
+            ctx.fillStyle = "#3c4047";
+            ctx.fillRect(10, -7, 5, 2.2);
           }
-          ctx.globalAlpha = 1;
-          ctx.fillStyle = flash ? "#fff" : "#1c1f24";
-          ctx.fillRect(15.8, -9.5, 1.4, 5);
-          ctx.fillRect(21.0, -9.5, 1.4, 5);
-          // Charged plasma orb muzzle flash
-          if (p.muzzleFlashTimer > 0) {
-            ctx.fillStyle = "rgba(180, 110, 255, 0.55)";
+
+          // Top carry-bridge / rail spanning over breech drum
+          ctx.fillStyle = flash ? "#fff" : "#2d3035";
+          ctx.fillRect(6, -11.5, 13, 2.5);
+
+          // Lower frame & underbarrel cylinder beneath plasma core
+          ctx.fillStyle = flash ? "#fff" : "#25272b";
+          ctx.fillRect(14, -1.5, 14, 7.5);
+          ctx.strokeStyle = flash ? "#fff" : "#5c4838";
+          ctx.lineWidth = 0.9;
+          ctx.strokeRect(14.5, -1, 13, 6.5);
+          ctx.fillStyle = flash ? "#fff" : "#3a3d42";
+          drawRoundedRect(ctx, 18, 3, 11, 4, 1.5);
+          ctx.fill();
+
+          // Prominent glowing cyan-blue ribbed plasma core (matching reference image)
+          if (!flash) {
+            ctx.fillStyle = `rgba(70, 225, 255, ${(0.35 * pulse).toFixed(3)})`;
             ctx.beginPath();
-            ctx.arc(36, -2.5, 11, 0, Math.PI * 2);
+            ctx.ellipse(22.5, -5.5, 10.5, 6.5, 0, 0, Math.PI * 2);
             ctx.fill();
-            ctx.fillStyle = "rgba(111, 182, 255, 0.9)";
+          }
+          ctx.fillStyle = flash ? "#fff" : "#1fa8db";
+          drawRoundedRect(ctx, 15.5, -9.5, 14, 7.5, 2.5);
+          ctx.fill();
+          if (!flash) {
+            for (let ri = 0; ri < 6; ri++) {
+              const rx = 16.6 + ri * 2.15;
+              ctx.fillStyle = ri % 2 === 0 ? "#5ae8ff" : "#ccf9ff";
+              ctx.globalAlpha = pulse;
+              drawRoundedRect(ctx, rx, -9.2, 1.35, 6.8, 0.6);
+              ctx.fill();
+            }
+            ctx.globalAlpha = 1;
+            ctx.fillStyle = "rgba(255, 255, 255, 0.72)";
+            ctx.fillRect(16.5, -8.3, 12, 1.5);
+          }
+
+          // Massive heavy front muzzle shroud with bronze-steel bevel
+          ctx.fillStyle = flash ? "#fff" : "#2b2d32";
+          drawRoundedRect(ctx, 28, -10.5, 14, 17, 2.5);
+          ctx.fill();
+          ctx.strokeStyle = flash ? "#fff" : "#614c3a";
+          ctx.lineWidth = 1;
+          ctx.strokeRect(28.5, -10, 13, 16);
+
+          // Angled metallic front sight on top
+          ctx.fillStyle = flash ? "#fff" : "#5e626a";
+          ctx.beginPath();
+          ctx.moveTo(31, -10.5);
+          ctx.lineTo(36, -14.5);
+          ctx.lineTo(39, -14);
+          ctx.lineTo(39, -10.5);
+          ctx.closePath();
+          ctx.fill();
+
+          // 4 stacked horizontal oval cooling vents (top vent glows pale cyan-white)
+          if (!flash) {
+            for (let vi = 0; vi < 4; vi++) {
+              const vy = -8.5 + vi * 3.7;
+              ctx.fillStyle = "#101215";
+              drawRoundedRect(ctx, 30.5, vy, 8.5, 2.4, 1.1);
+              ctx.fill();
+              ctx.fillStyle = vi === 0 ? "#dffcff" : "#4b5159";
+              drawRoundedRect(ctx, 31.3, vy + 0.5, 6.6, 1.2, 0.6);
+              ctx.fill();
+            }
+          }
+
+          // Recessed heavy circular muzzle barrel + lower underbarrel cap
+          ctx.fillStyle = flash ? "#fff" : "#16181c";
+          ctx.beginPath();
+          ctx.ellipse(42, -3.5, 2.2, 4.2, 0, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = flash ? "#fff" : "#383c42";
+          ctx.fillRect(41, 2.5, 2.6, 3.2);
+
+          // Charged cyan-blue/white plasma orb muzzle flash
+          if (p.muzzleFlashTimer > 0) {
+            ctx.fillStyle = "rgba(70, 225, 255, 0.55)";
             ctx.beginPath();
-            ctx.arc(36, -2.5, 7, 0, Math.PI * 2);
+            ctx.arc(46, -3.5, 11.5, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.fillStyle = "rgba(168, 247, 255, 0.92)";
+            ctx.beginPath();
+            ctx.arc(46, -3.5, 7, 0, Math.PI * 2);
             ctx.fill();
             ctx.fillStyle = "#ffffff";
             ctx.beginPath();
-            ctx.arc(36, -2.5, 3.5, 0, Math.PI * 2);
+            ctx.arc(46, -3.5, 3.6, 0, Math.PI * 2);
             ctx.fill();
           }
           ctx.restore();
@@ -6291,25 +6397,62 @@
             ctx.arc(17.5, -3.5, 1.4, 0, Math.PI * 2);
             ctx.fill();
           } else if (item.kind === "plasma") {
-            // Blue-violet plasma glow
-            ctx.fillStyle = "rgba(150, 140, 255, 0.18)";
+            // Cyan-blue plasma glow matching the ribbed core
+            ctx.fillStyle = "rgba(70, 225, 255, 0.2)";
             ctx.beginPath();
-            ctx.arc(0, 0, 23, 0, Math.PI * 2);
+            ctx.arc(0, 0, 24, 0, Math.PI * 2);
             ctx.fill();
 
-            // Plasma Pistol silhouette
-            ctx.fillStyle = "#2b2d33";
-            drawRoundedRect(ctx, -12, -5, 16, 9, 2);
+            // Angled pistol grip
+            ctx.fillStyle = "#1d1f23";
+            ctx.beginPath();
+            ctx.moveTo(-11, 2);
+            ctx.lineTo(-5, 2);
+            ctx.lineTo(-8, 12);
+            ctx.lineTo(-14, 11);
+            ctx.closePath();
             ctx.fill();
-            ctx.fillRect(-10, 3, 6, 8); // grip
-            ctx.fillStyle = "#3a3d44";
-            ctx.fillRect(3, -4, 11, 6); // barrel
-            ctx.fillStyle = "#124723";
-            ctx.fillRect(-9, 1, 12, 3); // Dark Angels strip
-            // Glowing coil cells
-            for (let ci = 0; ci < 3; ci++) {
-              ctx.fillStyle = ci === 1 ? "#b46bff" : "#6fb6ff";
-              ctx.fillRect(-8 + ci * 5, -8.5, 3.5, 4.5);
+            // Rear receiver + breech drum + top carry-bridge
+            ctx.fillStyle = "#25272b";
+            drawRoundedRect(ctx, -16, -7, 8, 11, 1.5);
+            ctx.fill();
+            ctx.fillStyle = "#1b1d20";
+            drawRoundedRect(ctx, -9, -6, 6, 8, 1.5);
+            ctx.fill();
+            ctx.fillStyle = "#2d3035";
+            ctx.fillRect(-13, -8.5, 11, 2.2);
+            // Lower frame
+            ctx.fillStyle = "#25272b";
+            ctx.fillRect(-5, 0, 12, 6);
+            // Glowing cyan-blue ribbed plasma core
+            ctx.fillStyle = "#1fa8db";
+            drawRoundedRect(ctx, -4.5, -7, 11.5, 6.5, 2);
+            ctx.fill();
+            for (let ri = 0; ri < 5; ri++) {
+              ctx.fillStyle = ri % 2 === 0 ? "#5ae8ff" : "#ccf9ff";
+              ctx.fillRect(-3.5 + ri * 2.1, -6.5, 1.2, 5.5);
+            }
+            // Heavy front shroud, angled sight & 4 side vents
+            ctx.fillStyle = "#2b2d32";
+            drawRoundedRect(ctx, 6.5, -8, 11.5, 14.5, 2);
+            ctx.fill();
+            ctx.strokeStyle = "#614c3a";
+            ctx.lineWidth = 0.9;
+            ctx.strokeRect(7, -7.5, 10.5, 13.5);
+            ctx.fillStyle = "#5e626a";
+            ctx.beginPath();
+            ctx.moveTo(9, -8);
+            ctx.lineTo(13, -11.5);
+            ctx.lineTo(15.5, -11);
+            ctx.lineTo(15.5, -8);
+            ctx.closePath();
+            ctx.fill();
+            for (let vi = 0; vi < 4; vi++) {
+              const vy = -6.2 + vi * 3.1;
+              ctx.fillStyle = "#101215";
+              ctx.fillRect(8.5, vy, 7, 1.9);
+              ctx.fillStyle = vi === 0 ? "#dffcff" : "#4b5159";
+              ctx.fillRect(9.1, vy + 0.4, 5.5, 1);
             }
           } else if (item.kind === "melta") {
             // Light-blue thermal glow
@@ -7105,22 +7248,22 @@
             ctx.fill();
           } else if (p.kind === "plasma") {
             ctx.rotate(Math.atan2(p.vy, p.vx));
-            // Tapered streak behind bolt
-            ctx.strokeStyle = "rgba(120, 180, 255, 0.6)";
+            // Tapered luminous cyan-blue streak behind bolt
+            ctx.strokeStyle = "rgba(75, 227, 255, 0.62)";
             ctx.lineWidth = 8;
             ctx.lineCap = "round";
             ctx.beginPath();
             ctx.moveTo(-22, 0);
             ctx.lineTo(0, 0);
             ctx.stroke();
-            // Violet halo
-            ctx.fillStyle = "rgba(180, 110, 255, 0.35)";
+            // Soft cyan outer halo
+            ctx.fillStyle = "rgba(24, 152, 216, 0.36)";
             ctx.beginPath();
             ctx.arc(0, 0, 16, 0, Math.PI * 2);
             ctx.fill();
-            // Pulsing blue plasma sphere
+            // Pulsing cyan-blue plasma sphere
             const r = 9 + Math.sin(performance.now() / 45) * 1.2;
-            ctx.fillStyle = "#6fb6ff";
+            ctx.fillStyle = "#4be3ff";
             ctx.beginPath();
             ctx.arc(0, 0, r, 0, Math.PI * 2);
             ctx.fill();
@@ -7185,25 +7328,44 @@
           ctx.restore();
         }
 
-        // Heavy Flamer flickering fire cones
+        // Heavy Flamer flickering fire streams reaching full range
         for (const g of flameGouts) {
-          const a = Math.min(1, (g.life / g.maxLife) * 2);
+          const reach = Math.min(1, (g.maxLife - g.life) / 0.16);
+          const curLen = FLAMER_RANGE * reach;
+          const a = Math.min(1, (g.life / g.maxLife) * 2.2);
           const fx = player.x + (player.facing === 1 ? player.w + 18 : -18);
           const fy = player.y + 30;
-          const endX = fx + player.facing * FLAMER_RANGE;
+          const endX = fx + player.facing * curLen;
           const jitter = Math.sin(titleBlinkTimer * 40) * 6;
+          const spread = 46 * reach + 8;
           ctx.save();
           ctx.globalCompositeOperation = "lighter";
+          // Outer orange-red flame jet
           const grad = ctx.createLinearGradient(fx, fy, endX, fy);
-          grad.addColorStop(0, `rgba(255, 245, 190, ${(0.75 * a).toFixed(3)})`);
-          grad.addColorStop(0.55, `rgba(255, 140, 30, ${(0.5 * a).toFixed(3)})`);
-          grad.addColorStop(1, "rgba(200, 40, 10, 0)");
+          grad.addColorStop(0, `rgba(255, 245, 190, ${(0.82 * a).toFixed(3)})`);
+          grad.addColorStop(0.5, `rgba(255, 130, 25, ${(0.62 * a).toFixed(3)})`);
+          grad.addColorStop(0.85, `rgba(220, 55, 12, ${(0.38 * a).toFixed(3)})`);
+          grad.addColorStop(1, "rgba(180, 30, 8, 0)");
           ctx.fillStyle = grad;
           ctx.beginPath();
           ctx.moveTo(fx, fy - 7);
-          ctx.lineTo(endX, fy - 48 + jitter);
-          ctx.lineTo(endX, fy + 48 + jitter);
+          ctx.lineTo(endX, fy - spread + jitter);
+          ctx.lineTo(endX, fy + spread + jitter);
           ctx.lineTo(fx, fy + 7);
+          ctx.closePath();
+          ctx.fill();
+
+          // Bright white-yellow inner core stream
+          const coreGrad = ctx.createLinearGradient(fx, fy, fx + player.facing * curLen * 0.85, fy);
+          coreGrad.addColorStop(0, `rgba(255, 255, 235, ${(0.9 * a).toFixed(3)})`);
+          coreGrad.addColorStop(0.65, `rgba(255, 200, 70, ${(0.45 * a).toFixed(3)})`);
+          coreGrad.addColorStop(1, "rgba(255, 130, 20, 0)");
+          ctx.fillStyle = coreGrad;
+          ctx.beginPath();
+          ctx.moveTo(fx, fy - 3.5);
+          ctx.lineTo(fx + player.facing * curLen * 0.85, fy - spread * 0.36 + jitter * 0.5);
+          ctx.lineTo(fx + player.facing * curLen * 0.85, fy + spread * 0.36 + jitter * 0.5);
+          ctx.lineTo(fx, fy + 3.5);
           ctx.closePath();
           ctx.fill();
           ctx.restore();
@@ -7594,9 +7756,9 @@
             "PLASMA PISTOL",
             "",
             player.weaponAmmo / PLASMA_AMMO,
-            "rgba(14, 12, 34, 0.88)",
-            "#7a8cff",
-            "#cfd8ff"
+            "rgba(6, 22, 34, 0.88)",
+            "#2dc8f0",
+            "#ccf9ff"
           );
         } else if (player.weapon === "melta") {
           drawStatusBar(
@@ -9151,6 +9313,32 @@
 
         const orkViewLeft = camera.x - 160;
         const orkViewRight = camera.x + CANVAS_W + 160;
+        const drawBurnFlames = (x, y, w, h) => {
+          const t = performance.now() / 110;
+          ctx.save();
+          for (let f = 0; f < 3; f++) {
+            const fx = x + w * (0.24 + f * 0.26);
+            const sway = Math.sin(t + f * 2.1) * 4;
+            const fh = 14 + (f === 1 ? 8 : 0) + Math.sin(t * 1.4 + f) * 4;
+            const fy = y + h * (f === 1 ? 0.42 : 0.62);
+            ctx.fillStyle = "rgba(255, 110, 20, 0.82)";
+            ctx.beginPath();
+            ctx.moveTo(fx - 7, fy);
+            ctx.quadraticCurveTo(fx - 4 + sway, fy - fh * 0.6, fx + sway, fy - fh);
+            ctx.quadraticCurveTo(fx + 4 + sway, fy - fh * 0.6, fx + 7, fy);
+            ctx.closePath();
+            ctx.fill();
+            ctx.fillStyle = "rgba(255, 228, 105, 0.9)";
+            ctx.beginPath();
+            ctx.moveTo(fx - 3.5, fy);
+            ctx.quadraticCurveTo(fx + sway * 0.6, fy - fh * 0.62, fx + sway * 0.8, fy - fh * 0.68);
+            ctx.quadraticCurveTo(fx + 3 + sway * 0.6, fy - fh * 0.4, fx + 3.5, fy);
+            ctx.closePath();
+            ctx.fill();
+          }
+          ctx.restore();
+        };
+
         const renderOrkClipped = (o) => {
           if (o.x + o.w < orkViewLeft || o.x > orkViewRight) return;
           if (o.dying && (o.charred || o.melting)) {
@@ -9167,6 +9355,9 @@
           } else {
             drawEnemy(o);
           }
+          if (!o.dying && o.burnTimer > 0) {
+            drawBurnFlames(o.x, o.y, o.w, o.h);
+          }
         };
 
         for (const o of orks) {
@@ -9178,6 +9369,9 @@
 
         if (boss && !boss.deadDone) {
           drawBoss(ctx, boss);
+          if (!boss.dying && boss.burnTimer > 0) {
+            drawBurnFlames(boss.x + 24, boss.y + boss.h * 0.3, boss.w - 48, boss.h * 0.62);
+          }
         }
         drawPlayer(ctx, player);
         drawBossOrbs();
