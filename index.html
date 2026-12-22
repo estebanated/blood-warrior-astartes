@@ -259,13 +259,18 @@
       // Per-chapter player characteristics (index matches CHAPTERS / chapterIndex)
       const CHAPTER_STATS = [
         { id: "blood", maxHp: PLAYER_MAX_HP,     speed: PLAYER_SPEED,                   dashCooldown: DASH_COOLDOWN,
-          specialRadius: INFERNO_RADIUS,                     specialDamage: INFERNO_DAMAGE,     bossSpecialDamage: BOSS_SPECIAL_DAMAGE,     heavyWeapon: "flamer" },
+          specialRadius: INFERNO_RADIUS,                     specialDamage: INFERNO_DAMAGE,     bossSpecialDamage: BOSS_SPECIAL_DAMAGE,     heavyWeapon: "flamer", largeMeleeMult: 1.0 },
         { id: "ultra", maxHp: PLAYER_MAX_HP + 4, speed: Math.round(PLAYER_SPEED * 0.8), dashCooldown: DASH_COOLDOWN,
-          specialRadius: Math.round(INFERNO_RADIUS * 2 / 3), specialDamage: INFERNO_DAMAGE * 2, bossSpecialDamage: BOSS_SPECIAL_DAMAGE * 2, heavyWeapon: "melta" },
-        { id: "dark",  maxHp: PLAYER_MAX_HP - 2, speed: Math.round(PLAYER_SPEED * 1.2), dashCooldown: +(DASH_COOLDOWN * 0.5).toFixed(2),
-          specialRadius: Math.round(INFERNO_RADIUS * 1.5),   specialDamage: MELEE_DAMAGE,       bossSpecialDamage: BOSS_SWORD_DAMAGE,       heavyWeapon: "plasma" }
+          specialRadius: Math.round(INFERNO_RADIUS * 2 / 3), specialDamage: INFERNO_DAMAGE * 2, bossSpecialDamage: BOSS_SPECIAL_DAMAGE * 2, heavyWeapon: "melta",  largeMeleeMult: 1.5 },
+        { id: "dark",  maxHp: PLAYER_MAX_HP - 2, speed: Math.round(PLAYER_SPEED * 1.2), dashCooldown: +(DASH_COOLDOWN * 0.25).toFixed(2),
+          specialRadius: Math.round(INFERNO_RADIUS * 1.5),   specialDamage: MELEE_DAMAGE,       bossSpecialDamage: BOSS_SWORD_DAMAGE,       heavyWeapon: "plasma", largeMeleeMult: 1.0 }
       ];
       function getChapterStats() { return CHAPTER_STATS[chapterIndex] || CHAPTER_STATS[0]; }
+      function getMeleeDamageFor(o) {
+        return (o.big || o.tank)
+          ? +(MELEE_DAMAGE * getChapterStats().largeMeleeMult).toFixed(2)
+          : MELEE_DAMAGE;
+      }
 
       // ============================================================
       // DIFFICULTY TUNING (adjust multipliers here to balance modes)
@@ -307,8 +312,8 @@
           id: "chapter_master",
           label: "CHAPTER MASTER",
           tier: "VERY HARD",
-          enemyCountMult: 1.5,        // +50% enemies per level
-          spawnRateMult: 1.45,        // +45% faster spawns
+          enemyCountMult: 1.38,       // +38% enemies per level (slightly reduced, still > Hard's 1.25)
+          spawnRateMult: 1.32,        // +32% faster spawns (slightly reduced, still > Hard's 1.2)
           bossHpMult: 250 / 150,      // final boss max HP (250)
           largeEnemyDmgMult: 2.5,     // 2.5x damage from Big Orks & Enemy Tanks
           fireRateMult: 1.3,          // enemies fire projectiles 1.3x more frequently
@@ -1126,6 +1131,8 @@
       let gameState = STATE.TITLE;
       let currentLevel = 0;
       let levelBannerTimer = 0;
+      const LEVEL_CLEAR_PAUSE = 1.2;
+      let levelClearTimer = 0;
       let titleBlinkTimer = 0;
 
       // Math intermission state
@@ -1217,6 +1224,8 @@
           dashTimer: 0,
           dashCooldown: 0,
           dashDir: 1,
+          dashStartX: 0,
+          dashAttackActive: false,
           dashHitIds: new Set(),
           dashTrailAccum: 0,
 
@@ -1859,6 +1868,7 @@
         floatingTexts = [];
         nextOrkId = 1;
         levelBannerTimer = 1.5;
+        levelClearTimer = 0;
         boss = null;
         bossOrbs = [];
         bossMissiles = [];
@@ -2084,19 +2094,29 @@
         if (o.dying) return;
         o.hp -= amount;
         o.hitFlash = 0.14;
-        const bigStunImmune = o.big && getDifficulty().bigOrkStunResistant;
-        if (!bigStunImmune) {
-          o.stunTimer = o.tank ? ORK_STUN_TIME * 0.25 : o.big ? ORK_STUN_TIME * 0.5 : ORK_STUN_TIME;
+        const isAoeSpecial = source === "inferno" || source === "spin" || source === "deathwing";
+        if (isAoeSpecial) {
+          // AOE specials always stun & interrupt every enemy hit (including Big Orks & Tanks)
+          o.stunTimer = Math.max(o.stunTimer, 0.75);
           o.windupTimer = 0;
-          if (o.big) o.aimTimer = 0;
+          o.aimTimer = 0;
+        } else {
+          const bigStunImmune = o.big && getDifficulty().bigOrkStunResistant;
+          if (!bigStunImmune) {
+            o.stunTimer = o.tank ? ORK_STUN_TIME * 0.25 : o.big ? ORK_STUN_TIME * 0.5 : ORK_STUN_TIME;
+            o.windupTimer = 0;
+            if (o.big) o.aimTimer = 0;
+          }
         }
 
-        const kbMult = o.tank ? TANK_KNOCKBACK_MULT : o.big ? BIG_ORK_KNOCKBACK_MULT : 1;
+        const kbMult = isAoeSpecial
+          ? (o.tank ? 0.55 : o.big ? 0.85 : 1.0)
+          : (o.tank ? TANK_KNOCKBACK_MULT : o.big ? BIG_ORK_KNOCKBACK_MULT : 1);
         o.vx = knockVx * kbMult;
-        if (o.tank) {
+        if (o.tank && !isAoeSpecial) {
           o.vy = 0;
         } else if (knockVy < 0) {
-          o.vy = knockVy * (o.big ? 0.4 : 1);
+          o.vy = knockVy * (o.tank ? 0.25 : o.big ? 0.4 : 1);
           o.onGround = false;
         }
 
@@ -3088,6 +3108,29 @@
         }
       }
 
+      function sweepDashAttack(x1, x2) {
+        const left = Math.min(x1, x2) - 12;
+        const width = Math.abs(x2 - x1) + player.w + 24;
+        const top = player.y - 6;
+        const height = player.h + 12;
+        for (const o of orks) {
+          if (o.dying || player.dashHitIds.has(o.id)) continue;
+          if (rectsOverlap(left, top, width, height, o.x, o.y, o.w, o.h)) {
+            player.dashHitIds.add(o.id);
+            player.meleeHitIds.add(o.id);
+            damageOrk(o, getMeleeDamageFor(o), player.dashDir * MELEE_KNOCKBACK, -110, "melee");
+          }
+        }
+        if (boss && !boss.dying && !player.dashHitIds.has("boss")) {
+          if (rectsOverlap(left, top, width, height, boss.x, boss.y, boss.w, boss.h)) {
+            player.dashHitIds.add("boss");
+            player.meleeHitIds.add("boss");
+            const hitX = player.dashDir === 1 ? boss.x + 18 : boss.x + boss.w - 18;
+            damageBoss(BOSS_SWORD_DAMAGE, hitX, GROUND_Y - 38, "melee");
+          }
+        }
+      }
+
       function updatePlayerMelee(dt) {
         if (player.meleeTimer > 0) {
           const elapsed = MELEE_DURATION - player.meleeTimer;
@@ -3100,7 +3143,7 @@
               if (o.dying || player.meleeHitIds.has(o.id)) continue;
               if (rectsOverlap(hx, hy, MELEE_RANGE_W, MELEE_RANGE_H, o.x, o.y, o.w, o.h)) {
                 player.meleeHitIds.add(o.id);
-                damageOrk(o, MELEE_DAMAGE, player.facing * MELEE_KNOCKBACK, -110, "melee");
+                damageOrk(o, getMeleeDamageFor(o), player.facing * MELEE_KNOCKBACK, -110, "melee");
               }
             }
             // Slash at Tau Boss feet for small damage
@@ -3161,7 +3204,8 @@
         const useTouch = activeInputMode === "touch";
 
         if (player.dashTimer > 0) {
-          // Active Dash: invulnerable, dashes past enemies and dodges bullets (no damage); sword attacks allowed mid-dash
+          // Active Dash: invulnerable, dashes past enemies and dodges bullets; attacking mid-dash sweeps the full dash path
+          const prevDashX = player.x;
           player.dashTimer = Math.max(0, player.dashTimer - dt);
           player.vx = player.dashDir * DASH_SPEED;
           player.x += player.vx * dt;
@@ -3186,21 +3230,30 @@
             });
           }
 
-          // Allow chainsword attack while mid-dash
+          // Allow chainsword attack while mid-dash, sweeping everyone along the full dash path
           if (
             player.weapon === "sword" &&
             player.tankTimer <= 0 &&
-            player.meleeCooldown <= 0 &&
             (useTouch ? touch.wasPressed("attack") : usePad ? gamepad.wasPressed("attack") : input.wasPressed("Space"))
           ) {
-            player.meleeTimer = MELEE_DURATION;
-            player.meleeCooldown = MELEE_DURATION;
-            player.meleeHitIds.clear();
-            SFX.play("chainsword");
+            if (player.meleeCooldown <= 0) {
+              player.meleeTimer = MELEE_DURATION;
+              player.meleeCooldown = MELEE_DURATION;
+              player.meleeHitIds.clear();
+              SFX.play("chainsword");
+            }
+            if (!player.dashAttackActive) {
+              player.dashAttackActive = true;
+              sweepDashAttack(player.dashStartX, player.x);
+            }
+          }
+          if (player.dashAttackActive) {
+            sweepDashAttack(prevDashX, player.x);
           }
           updatePlayerMelee(dt);
 
           if (player.dashTimer === 0) {
+            player.dashAttackActive = false;
             player.vx *= 0.25;
           }
           return;
@@ -3219,6 +3272,8 @@
           player.dashTimer = DASH_DURATION;
           player.dashCooldown = getChapterStats().dashCooldown;
           player.dashDir = player.facing;
+          player.dashStartX = player.x;
+          player.dashAttackActive = player.meleeTimer > 0 && player.weapon === "sword";
           player.dashHitIds.clear();
           player.dashTrailAccum = 0;
           camera.addShake(0.1, 3.5);
@@ -3256,6 +3311,31 @@
             camera.addShake(INFERNO_SHAKE, 10);
           }
           spawnFloatingText(pcx, player.y - 20, sp.callout, sp.calloutColor);
+
+          // Erase all enemy projectiles (bullets, shells, boss orbs, boss missiles)
+          const vanishProjectile = (px, py) => {
+            for (let k = 0; k < 4; k++) {
+              const ang = Math.random() * Math.PI * 2;
+              const spd = 45 + Math.random() * 90;
+              spawnParticle({
+                x: px,
+                y: py,
+                vx: Math.cos(ang) * spd,
+                vy: Math.sin(ang) * spd,
+                life: 0.2 + Math.random() * 0.14,
+                size: 3.5 + Math.random() * 2.5,
+                endSize: 0.5,
+                color: k % 2 === 0 ? "#ffffff" : sp.calloutColor,
+                alpha: 0.9
+              });
+            }
+          };
+          for (const b of bullets) vanishProjectile(b.x, b.y);
+          for (const orb of bossOrbs) vanishProjectile(orb.x, orb.y);
+          for (const m of bossMissiles) vanishProjectile(m.x, m.y);
+          bullets.length = 0;
+          bossOrbs.length = 0;
+          bossMissiles.length = 0;
 
           const specialStats = getChapterStats();
           for (const o of orks) {
@@ -9585,7 +9665,10 @@
           if (LEVELS[currentLevel].hasBoss) {
             spawnTauBoss();
           } else if (currentLevel < LEVELS.length - 1) {
-            startIntermission();
+            levelClearTimer += dt;
+            if (levelClearTimer >= LEVEL_CLEAR_PAUSE) {
+              startIntermission();
+            }
           } else {
             SFX.play("victory");
             gameState = STATE.VICTORY;
