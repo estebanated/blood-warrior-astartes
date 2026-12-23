@@ -282,10 +282,11 @@
         { id: "dark",  maxHp: PLAYER_MAX_HP - 2, speed: Math.round(PLAYER_SPEED * 1.2), dashCooldown: +(DASH_COOLDOWN * 0.25).toFixed(2), dashDuration: DASH_DURATION,
           specialRadius: Math.round(INFERNO_RADIUS * 1.5),   specialDamage: MELEE_DAMAGE,       bossSpecialDamage: BOSS_SWORD_DAMAGE,       heavyWeapon: "plasma", largeMeleeMult: 1.0 }
       ];
-      function getChapterStats() { return CHAPTER_STATS[chapterIndex] || CHAPTER_STATS[0]; }
-      function getMeleeDamageFor(o) {
+      function getChapterStats(chIdx = chapterIndex) { return CHAPTER_STATS[chIdx] || CHAPTER_STATS[0]; }
+      function getMeleeDamageFor(o, p = player) {
+        const chIdx = p && p.chapterIdx !== undefined ? p.chapterIdx : chapterIndex;
         return (o.big || o.tank)
-          ? +(MELEE_DAMAGE * getChapterStats().largeMeleeMult).toFixed(2)
+          ? +(MELEE_DAMAGE * getChapterStats(chIdx).largeMeleeMult).toFixed(2)
           : MELEE_DAMAGE;
       }
 
@@ -524,7 +525,8 @@
 
       window.addEventListener("keydown", (e) => {
         if (GAME_KEYS.has(e.code)) e.preventDefault();
-        if (activeInputMode !== "keyboard") {
+        const inTwoPlayerPlay = twoPlayerMode && typeof gameState !== "undefined" && gameState === STATE.PLAYING;
+        if (!inTwoPlayerPlay && activeInputMode !== "keyboard") {
           activeInputMode = "keyboard";
           if (typeof touch !== "undefined") touch.clear();
         }
@@ -558,7 +560,8 @@
         if (typeof touch !== "undefined" && performance.now() - touch.lastTouchTime <= 600) {
           return;
         }
-        if (activeInputMode !== "keyboard") {
+        const inTwoPlayerPlay = twoPlayerMode && typeof gameState !== "undefined" && gameState === STATE.PLAYING;
+        if (!inTwoPlayerPlay && activeInputMode !== "keyboard") {
           activeInputMode = "keyboard";
           if (typeof touch !== "undefined") touch.clear();
         }
@@ -655,6 +658,9 @@
           const gp = activeGamepadIndex !== null ? pads[activeGamepadIndex] : null;
           if (!gp || !gp.connected) {
             this.clear();
+            if (typeof gameState !== "undefined" && gameState === STATE.TITLE) {
+              twoPlayerMode = false;
+            }
             if (activeInputMode === "gamepad") {
               activeInputMode = "keyboard";
             }
@@ -699,7 +705,8 @@
           this.prevActions = { ...next };
           this.prevButtons = curButtons;
 
-          if (activeInputMode !== "gamepad" && (anyButtonJustPressed || stickTakeover)) {
+          const inTwoPlayerPlay = twoPlayerMode && typeof gameState !== "undefined" && gameState === STATE.PLAYING;
+          if (!inTwoPlayerPlay && activeInputMode !== "gamepad" && (anyButtonJustPressed || stickTakeover)) {
             activeInputMode = "gamepad";
             input.clear();
             if (typeof touch !== "undefined") touch.clear();
@@ -744,6 +751,9 @@
             gamepadConnected = true;
           } else {
             gamepadConnected = false;
+            if (typeof gameState !== "undefined" && gameState === STATE.TITLE) {
+              twoPlayerMode = false;
+            }
             activeInputMode = "keyboard";
           }
         }
@@ -873,8 +883,23 @@
         return false;
       }
 
+      function ensureDistinctP2Chapter() {
+        if (p2ChapterIndex === chapterIndex) {
+          p2ChapterIndex = (chapterIndex + 1) % CHAPTERS.length;
+        }
+      }
+
+      function cycleP2Chapter() {
+        p2ChapterIndex = (p2ChapterIndex + 1) % CHAPTERS.length;
+        if (p2ChapterIndex === chapterIndex) {
+          p2ChapterIndex = (p2ChapterIndex + 1) % CHAPTERS.length;
+        }
+        SFX.play("pickup_powerup", 0.7);
+      }
+
       function cycleChapter() {
         chapterIndex = (chapterIndex + 1) % CHAPTERS.length;
+        ensureDistinctP2Chapter();
         geneSeedPulse = 1.0;
         const ch = CHAPTERS[chapterIndex];
         document.title = `${ch.word} WARRIOR OF WARHAMMER`;
@@ -905,6 +930,10 @@
           if (gameState === STATE.TITLE) {
             if (typeof isOnGeneSeed === "function" && isOnGeneSeed(x, y)) {
               cycleChapter();
+            } else if (typeof isOnTwoPlayerBtn === "function" && isOnTwoPlayerBtn(x, y)) {
+              toggleTwoPlayerMode();
+            } else if (typeof isOnP2ColorBtn === "function" && isOnP2ColorBtn(x, y)) {
+              cycleP2Chapter();
             } else if (typeof getDifficultyBtnAt === "function" && getDifficultyBtnAt(x, y) >= 0) {
               setDifficulty(getDifficultyBtnAt(x, y));
             } else if (typeof isOnSecretBoss === "function" && isOnSecretBoss(x, y)) {
@@ -1227,7 +1256,11 @@
         }
       };
 
+      let twoPlayerMode = false;
+      let p2ChapterIndex = 1;
       let player = null;
+      let player2 = null;
+      let players = [];
       let orks = [];
       let trapdoors = [];
       let bullets = [];
@@ -1235,6 +1268,40 @@
       let meltaBlasts = [];
       let flameGouts = [];
       let grapple = null;
+      let grapple2 = null;
+
+      function getActivePlayers() {
+        if (players.length > 0) return players;
+        return player ? [player] : [];
+      }
+
+      function getLivingPlayers() {
+        return getActivePlayers().filter((p) => p && !p.dead);
+      }
+
+      function getNearestLivingPlayer(x) {
+        const living = getLivingPlayers();
+        if (living.length === 0) return player;
+        let best = living[0];
+        let bestDist = Math.abs(best.x + best.w * 0.5 - x);
+        for (let i = 1; i < living.length; i++) {
+          const d = Math.abs(living[i].x + living[i].w * 0.5 - x);
+          if (d < bestDist) {
+            best = living[i];
+            bestDist = d;
+          }
+        }
+        return best;
+      }
+
+      function getPlayerGrapple(p) {
+        return p && p.slot === 1 ? grapple2 : grapple;
+      }
+
+      function setPlayerGrapple(p, val) {
+        if (p && p.slot === 1) grapple2 = val;
+        else grapple = val;
+      }
       let items = [];
       let itemSpawnTimer = ITEM_SPAWN_FIRST;
       let gibs = [];
@@ -1255,17 +1322,27 @@
       // ============================================================
       // ENTITIES
       // ============================================================
-      function createPlayer() {
-        const stats = getChapterStats();
+      function createPlayer(slot = 0) {
+        const chIdx = slot === 1 ? p2ChapterIndex : chapterIndex;
+        const stats = getChapterStats(chIdx);
+        const startX = twoPlayerMode
+          ? (slot === 0 ? WORLD_WIDTH * 0.5 - PLAYER_W - 24 : WORLD_WIDTH * 0.5 + 24)
+          : WORLD_WIDTH * 0.5 - PLAYER_W * 0.5;
         return {
-          x: WORLD_WIDTH * 0.5 - PLAYER_W * 0.5,
+          slot,
+          chapterIdx: chIdx,
+          dead: false,
+          deathTimer: 0,
+          fallDir: 1,
+          deathDustDone: false,
+          x: startX,
           y: GROUND_Y - PLAYER_H,
           w: PLAYER_W,
           h: PLAYER_H,
           vx: 0,
           vy: 0,
           onGround: true,
-          facing: 1, // 1 = right, -1 = left
+          facing: slot === 1 ? -1 : 1, // 1 = right, -1 = left
           hp: stats.maxHp,
           maxHp: stats.maxHp,
           walkDist: 0,
@@ -1861,12 +1938,19 @@
       function pickRandomItemKind() {
         const diff = getDifficulty();
         const healthMult = bossSpawned ? diff.bossHealthWeightMult : 1.0;
+        const living = getLivingPlayers();
+        const minHp = living.length > 0 ? Math.min(...living.map((p) => p.hp)) : (player ? player.hp : PLAYER_MAX_HP);
+        const activeList = getActivePlayers();
+        const weaponOwner = activeList.length > 0
+          ? activeList[Math.floor(Math.random() * activeList.length)]
+          : null;
+        const chIdx = weaponOwner && weaponOwner.chapterIdx !== undefined ? weaponOwner.chapterIdx : chapterIndex;
         const weights = [
-          { kind: "medkit", w: (player.hp <= 6 ? 44 : 34) * healthMult },
+          { kind: "medkit", w: (minHp <= 6 ? 44 : 34) * healthMult },
           { kind: "shield", w: 22 },
           { kind: "bolter", w: 14 },
-          { kind: "bigMedkit", w: (player.hp <= 4 ? 5 : 3) * healthMult },
-          { kind: getChapterStats().heavyWeapon, w: 8 }
+          { kind: "bigMedkit", w: (minHp <= 4 ? 5 : 3) * healthMult },
+          { kind: getChapterStats(chIdx).heavyWeapon, w: 8 }
         ];
         // Tank pickup only starts appearing on Level 3+
         if (currentLevel >= 2) {
@@ -1916,7 +2000,15 @@
         currentLevel = Math.max(0, Math.min(LEVELS.length - 1, index));
         const lvl = LEVELS[currentLevel];
 
-        player = createPlayer();
+        ensureDistinctP2Chapter();
+        player = createPlayer(0);
+        if (twoPlayerMode) {
+          player2 = createPlayer(1);
+          players = [player, player2];
+        } else {
+          player2 = null;
+          players = [player];
+        }
         orks = [];
         trapdoors = [];
         bullets = [];
@@ -1940,17 +2032,21 @@
         powerSwordDropped = false;
         bossElapsed = 0;
         grapple = null;
+        grapple2 = null;
         if (currentLevel < LEVELS.length - 1) {
           bossCheckpoint = false;
         }
 
-        camera.x = Math.max(0, Math.min(WORLD_WIDTH - CANVAS_W, player.x + player.w * 0.5 - CANVAS_W * 0.5));
+        const camStart = twoPlayerMode
+          ? (player.x + player.w * 0.5 + player2.x + player2.w * 0.5) * 0.5
+          : player.x + player.w * 0.5;
+        camera.x = Math.max(0, Math.min(WORLD_WIDTH - CANVAS_W, camStart - CANVAS_W * 0.5));
         camera.shakeTime = 0;
         camera.shakeMag = 0;
 
         const diff = getDifficulty();
         spawner = {
-          total: Math.round(lvl.total * diff.enemyCountMult),
+          total: Math.round(lvl.total * diff.enemyCountMult) * (twoPlayerMode ? 2 : 1),
           spawned: 0,
           killed: 0,
           timer: (SPAWN_INTERVAL_START * 0.75) / (Math.pow(LEVEL_SPAWN_RATE_MULTIPLIER, currentLevel) * diff.spawnRateMult)
@@ -2085,12 +2181,13 @@
           const doorW = (isBig ? BIG_ORK_W : isGretchin ? GRETCHIN_W + 10 : ORK_BASE_W) + 24;
           const minX = Math.max(20, camera.x + 60);
           const maxX = Math.min(WORLD_WIDTH - doorW - 20, camera.x + CANVAS_W - 60 - doorW);
-          const pCenterX = player.x + player.w * 0.5;
+          const living = getLivingPlayers();
 
           let doorX = minX;
           for (let attempt = 0; attempt < 8; attempt++) {
             doorX = minX + Math.random() * Math.max(0, maxX - minX);
-            if (Math.abs(doorX + doorW * 0.5 - pCenterX) >= TRAPDOOR_MIN_PLAYER_DIST) {
+            const dcx = doorX + doorW * 0.5;
+            if (living.every((p) => Math.abs(dcx - (p.x + p.w * 0.5)) >= TRAPDOOR_MIN_PLAYER_DIST)) {
               break;
             }
           }
@@ -2139,7 +2236,8 @@
         if (spawner.spawned >= spawner.total) return;
         spawner.timer -= dt;
         if (spawner.timer <= 0) {
-          if (getAliveOrkCount() < LEVELS[currentLevel].maxAlive) {
+          const maxAlive = Math.round(LEVELS[currentLevel].maxAlive * (twoPlayerMode ? 1.4 : 1));
+          if (getAliveOrkCount() < maxAlive) {
             spawnOrkFromEdge("random", true);
             spawner.timer = getCurrentSpawnInterval();
           } else {
@@ -2381,12 +2479,14 @@
         }
       }
 
-      function damagePlayer(amount, sourceX) {
-        if (player.shieldTimer > 0) {
+      function damagePlayer(amount, sourceX, targetPlayer = player) {
+        const p = targetPlayer;
+        if (!p || p.dead) return;
+        if (p.shieldTimer > 0) {
           SFX.play("shield_block");
-          const pCenterX = player.x + player.w * 0.5;
+          const pCenterX = p.x + p.w * 0.5;
           const rimX = pCenterX + (sourceX >= pCenterX ? 24 : -24);
-          const rimY = player.y + player.h * 0.45;
+          const rimY = p.y + p.h * 0.45;
           const deflectDir = sourceX >= pCenterX ? 1 : -1;
           const colors = ["#7ef4ff", "#ffffff"];
           for (let i = 0; i < 6; i++) {
@@ -2409,66 +2509,91 @@
           }
           return;
         }
-        if (player.invulnTimer > 0 || player.dashTimer > 0) return;
-        if (player.tankTimer > 0) {
+        if (p.invulnTimer > 0 || p.dashTimer > 0) return;
+        if (p.tankTimer > 0) {
           // Tank armour absorbs the hit: burn down tank time instead of HP
-          player.tankTimer = Math.max(0.01, player.tankTimer - PLAYER_TANK_HIT_PENALTY);
-          player.invulnTimer = PLAYER_HIT_INVULN;
-          player.hitFlash = 0.16;
-          const tCenterX = player.x + player.w * 0.5;
+          p.tankTimer = Math.max(0.01, p.tankTimer - PLAYER_TANK_HIT_PENALTY);
+          p.invulnTimer = PLAYER_HIT_INVULN;
+          p.hitFlash = 0.16;
+          const tCenterX = p.x + p.w * 0.5;
           const tDir = tCenterX >= sourceX ? 1 : -1;
-          player.vx = tDir * 60;
-          spawnHitSparks(tCenterX, player.y + player.h * 0.4, tDir, 8, false);
+          p.vx = tDir * 60;
+          spawnHitSparks(tCenterX, p.y + p.h * 0.4, tDir, 8, false);
           SFX.play("hit", 0.8);
           camera.addShake(0.14, 5);
           return;
         }
-        player.hp = Math.max(0, player.hp - amount);
-        player.invulnTimer = PLAYER_HIT_INVULN;
-        player.hitFlash = 0.16;
+        p.hp = Math.max(0, p.hp - amount);
+        p.invulnTimer = PLAYER_HIT_INVULN;
+        p.hitFlash = 0.16;
 
-        const pCenterX = player.x + player.w * 0.5;
+        const pCenterX = p.x + p.w * 0.5;
         const dir = pCenterX >= sourceX ? 1 : -1;
-        player.vx = dir * (player.tankTimer > 0 ? 60 : 180);
-        spawnHitSparks(pCenterX, player.y + player.h * 0.4, dir, 8, true);
+        p.vx = dir * (p.tankTimer > 0 ? 60 : 180);
+        spawnHitSparks(pCenterX, p.y + p.h * 0.4, dir, 8, true);
         SFX.play("player_hit");
         camera.addShake(0.18, 6);
 
-        if (player.hp <= 0) {
-          SFX.play("defeat");
-          resetMathChallenge();
-          gameState = STATE.DEFEAT;
+        if (p.hp <= 0) {
+          p.dead = true;
+          p.deathTimer = 0;
+          p.fallDir = dir;
+          p.deathDustDone = false;
+          p.tankTimer = 0;
+          p.w = PLAYER_W;
+          p.h = PLAYER_H;
+          p.y = GROUND_Y - PLAYER_H;
+          p.dashTimer = 0;
+          p.meleeTimer = 0;
+          p.spinTimer = 0;
+          p.shieldTimer = 0;
+          p.invulnTimer = 0;
+          p.vx = dir * 140;
+          p.vy = -130;
+          p.onGround = false;
+          const activeGrap = getPlayerGrapple(p);
+          if (activeGrap) {
+            if (activeGrap.target) activeGrap.target.grappled = false;
+            setPlayerGrapple(p, null);
+          }
+          const fallenLabel = twoPlayerMode ? (p.slot === 1 ? "P2 FALLEN!" : "P1 FALLEN!") : "FALLEN!";
+          spawnFloatingText(pCenterX, p.y - 22, fallenLabel, "#ff5544");
+          if (getLivingPlayers().length === 0) {
+            SFX.play("defeat");
+            resetMathChallenge();
+            gameState = STATE.DEFEAT;
+          }
         }
       }
 
       // ============================================================
       // UPDATE FUNCTIONS
       // ============================================================
-      function enterPlayerTank() {
-        const pcx = player.x + player.w * 0.5;
-        player.tankTimer = PLAYER_TANK_DURATION;
-        player.tankRecoil = 0;
-        player.tankExhaustTimer = 0.1;
-        player.w = PLAYER_TANK_W;
-        player.h = PLAYER_TANK_H;
-        player.x = Math.max(0, Math.min(WORLD_WIDTH - player.w, pcx - player.w * 0.5));
-        player.y = GROUND_Y - player.h;
-        player.vy = 0;
-        player.onGround = true;
-        player.meleeTimer = 0;
-        player.dashTimer = 0;
+      function enterPlayerTank(p = player) {
+        const pcx = p.x + p.w * 0.5;
+        p.tankTimer = PLAYER_TANK_DURATION;
+        p.tankRecoil = 0;
+        p.tankExhaustTimer = 0.1;
+        p.w = PLAYER_TANK_W;
+        p.h = PLAYER_TANK_H;
+        p.x = Math.max(0, Math.min(WORLD_WIDTH - p.w, pcx - p.w * 0.5));
+        p.y = GROUND_Y - p.h;
+        p.vy = 0;
+        p.onGround = true;
+        p.meleeTimer = 0;
+        p.dashTimer = 0;
       }
 
-      function exitPlayerTank() {
-        const pcx = player.x + player.w * 0.5;
-        player.w = PLAYER_W;
-        player.h = PLAYER_H;
-        player.x = Math.max(0, Math.min(WORLD_WIDTH - player.w, pcx - player.w * 0.5));
-        player.y = GROUND_Y - player.h - 14;
-        player.vx = player.facing * 165;
-        player.vy = -420;
-        player.onGround = false;
-        player.invulnTimer = Math.max(player.invulnTimer, 0.9);
+      function exitPlayerTank(p = player) {
+        const pcx = p.x + p.w * 0.5;
+        p.w = PLAYER_W;
+        p.h = PLAYER_H;
+        p.x = Math.max(0, Math.min(WORLD_WIDTH - p.w, pcx - p.w * 0.5));
+        p.y = GROUND_Y - p.h - 14;
+        p.vx = p.facing * 165;
+        p.vy = -420;
+        p.onGround = false;
+        p.invulnTimer = Math.max(p.invulnTimer, 0.9);
         SFX.play("dash", 0.55);
         for (let i = 0; i < 10; i++) {
           spawnParticle({
@@ -2505,6 +2630,7 @@
         powerSwordDropped = false;
         bossElapsed = 0;
         grapple = null;
+        grapple2 = null;
         bossOrbs = [];
         bossMissiles = [];
         const pcx = player.x + player.w * 0.5;
@@ -2514,7 +2640,7 @@
         }
         bx = Math.max(160, Math.min(WORLD_WIDTH - BOSS_W - 160, bx));
         const diff = getDifficulty();
-        const bossMaxHp = Math.round(BOSS_MAX_HP * diff.bossHpMult);
+        const bossMaxHp = Math.round(BOSS_MAX_HP * diff.bossHpMult) * (twoPlayerMode ? 2 : 1);
         boss = {
           x: bx,
           y: -BOSS_H - 40,
@@ -2618,7 +2744,8 @@
       function updateBoss(dt) {
         if (!boss) return;
         const bcx = boss.x + boss.w * 0.5;
-        const pcx = player.x + player.w * 0.5;
+        const targetPlayer = getNearestLivingPlayer(bcx);
+        const pcx = targetPlayer.x + targetPlayer.w * 0.5;
         const distX = pcx - bcx;
         const absDist = Math.abs(distX);
 
@@ -2840,9 +2967,10 @@
 
         // Mid-battle Power Sword drop right in the middle of the current screen
         bossElapsed += dt;
+        const anyHasPowerSword = getActivePlayers().some((p) => p.hasPowerSword);
         if (
           !powerSwordDropped &&
-          !player.hasPowerSword &&
+          !anyHasPowerSword &&
           (bossElapsed >= BOSS_POWER_SWORD_DELAY || boss.hp <= boss.maxHp * 0.88)
         ) {
           powerSwordDropped = true;
@@ -2874,14 +3002,20 @@
           if (boss.x >= WORLD_WIDTH - boss.w - 102) boss.patrolDir = -1;
           boss.walkDist += Math.abs(step);
 
-          // Ability 1: Stomp contact damage while walking into player
-          const footOverlap = rectsOverlap(
-            boss.x + 10, GROUND_Y - 52, boss.w - 20, 52,
-            player.x, player.y, player.w, player.h
-          );
-          if (footOverlap && boss.stompCooldown <= 0.3 && player.invulnTimer <= 0 && player.dashTimer <= 0) {
-            damagePlayer(Math.round(BOSS_STOMP_DAMAGE * getDifficulty().bossStompMult), bcx);
-            boss.stompCooldown = 1.6;
+          // Ability 1: Stomp contact damage while walking into any living player
+          if (boss.stompCooldown <= 0.3) {
+            for (const lp of getLivingPlayers()) {
+              if (lp.invulnTimer > 0 || lp.dashTimer > 0) continue;
+              const footOverlap = rectsOverlap(
+                boss.x + 10, GROUND_Y - 52, boss.w - 20, 52,
+                lp.x, lp.y, lp.w, lp.h
+              );
+              if (footOverlap) {
+                damagePlayer(Math.round(BOSS_STOMP_DAMAGE * getDifficulty().bossStompMult), bcx, lp);
+                boss.stompCooldown = 1.6;
+                break;
+              }
+            }
           }
 
           // State transitions
@@ -2958,17 +3092,19 @@
             }
             if (!boss.stompHitDone) {
               boss.stompHitDone = true;
-              const hit = rectsOverlap(
-                boss.x - 24, GROUND_Y - 64, boss.w + 48, 64,
-                player.x, player.y, player.w, player.h
-              );
-              if (hit) {
-                if (player.hasPowerSword && player.weapon === "sword" && player.meleeTimer > 0) {
-                  SFX.play("parry");
-                  spawnFloatingText(player.x + player.w * 0.5, player.y - 20, "PARRY!", "#7ef4ff");
-                  spawnHitSparks(player.x + player.w * 0.5, player.y + 18, -boss.facing, 12, true);
-                } else {
-                  damagePlayer(Math.round(BOSS_STOMP_DAMAGE * getDifficulty().bossStompMult), stompX);
+              for (const lp of getLivingPlayers()) {
+                const hit = rectsOverlap(
+                  boss.x - 24, GROUND_Y - 64, boss.w + 48, 64,
+                  lp.x, lp.y, lp.w, lp.h
+                );
+                if (hit) {
+                  if (lp.hasPowerSword && lp.weapon === "sword" && lp.meleeTimer > 0) {
+                    SFX.play("parry");
+                    spawnFloatingText(lp.x + lp.w * 0.5, lp.y - 20, "PARRY!", "#7ef4ff");
+                    spawnHitSparks(lp.x + lp.w * 0.5, lp.y + 18, -boss.facing, 12, true);
+                  } else {
+                    damagePlayer(Math.round(BOSS_STOMP_DAMAGE * getDifficulty().bossStompMult), stompX, lp);
+                  }
                 }
               }
             }
@@ -3024,20 +3160,18 @@
       }
 
       function updateBossOrbs(dt) {
-        const powerSwingActive =
-          player &&
-          player.hasPowerSword &&
-          player.weapon === "sword" &&
-          player.meleeTimer > 0 &&
-          player.tankTimer <= 0;
-        const parryBox = powerSwingActive
-          ? {
-              x: player.facing === 1 ? player.x + 8 : player.x - MELEE_RANGE_W - 14,
-              y: player.y - 18,
+        const living = getLivingPlayers();
+        const parryBoxes = [];
+        for (const lp of living) {
+          if (lp.hasPowerSword && lp.weapon === "sword" && lp.meleeTimer > 0 && lp.tankTimer <= 0) {
+            parryBoxes.push({
+              x: lp.facing === 1 ? lp.x + 8 : lp.x - MELEE_RANGE_W - 14,
+              y: lp.y - 18,
               w: MELEE_RANGE_W + 46,
-              h: player.h + 36
-            }
-          : null;
+              h: lp.h + 36
+            });
+          }
+        }
 
         for (let i = bossOrbs.length - 1; i >= 0; i--) {
           const orb = bossOrbs[i];
@@ -3077,12 +3211,11 @@
           orb.y = orb.baseY + Math.sin(orb.age * 6.5 + orb.phase) * 26;
 
           // Power Sword deflection straight back at the boss!
-          if (
-            parryBox &&
+          const didParry =
             boss &&
             !boss.dying &&
-            rectsOverlap(orb.x - orb.r, orb.y - orb.r, orb.r * 2, orb.r * 2, parryBox.x, parryBox.y, parryBox.w, parryBox.h)
-          ) {
+            parryBoxes.some((pb) => rectsOverlap(orb.x - orb.r, orb.y - orb.r, orb.r * 2, orb.r * 2, pb.x, pb.y, pb.w, pb.h));
+          if (didParry) {
             orb.deflected = true;
             orb.life = 3.0;
             boss.orbLockedUntilMissiles = true;
@@ -3109,14 +3242,15 @@
             continue;
           }
 
-          // Dash dodges orbs
-          if (player.dashTimer > 0) continue;
-
-          // Player hit check
-          if (rectsOverlap(orb.x - orb.r * 0.75, orb.y - orb.r * 0.75, orb.r * 1.5, orb.r * 1.5, player.x, player.y, player.w, player.h)) {
-            spawnHitSparks(orb.x, orb.y, Math.sign(orb.vx) || 1, 10, false);
-            damagePlayer(BOSS_ORB_DAMAGE, orb.x);
-            bossOrbs.splice(i, 1);
+          // Player hit check (dash dodges orbs)
+          for (const lp of living) {
+            if (lp.dashTimer > 0) continue;
+            if (rectsOverlap(orb.x - orb.r * 0.75, orb.y - orb.r * 0.75, orb.r * 1.5, orb.r * 1.5, lp.x, lp.y, lp.w, lp.h)) {
+              spawnHitSparks(orb.x, orb.y, Math.sign(orb.vx) || 1, 10, false);
+              damagePlayer(BOSS_ORB_DAMAGE, orb.x, lp);
+              bossOrbs.splice(i, 1);
+              break;
+            }
           }
         }
       }
@@ -3202,11 +3336,12 @@
               camera.addShake(0.14, 5.5);
               SFX.play("tank_aoe", 0.65);
 
-              if (player.dashTimer <= 0) {
-                const pcx = player.x + player.w * 0.5;
-                const pcy = player.y + player.h * 0.5;
+              for (const lp of getLivingPlayers()) {
+                if (lp.dashTimer > 0) continue;
+                const pcx = lp.x + lp.w * 0.5;
+                const pcy = lp.y + lp.h * 0.5;
                 if (Math.hypot(pcx - m.x, pcy - (GROUND_Y - 20)) <= BOSS_MISSILE_AOE_R + 14) {
-                  damagePlayer(BOSS_MISSILE_DAMAGE, m.x);
+                  damagePlayer(BOSS_MISSILE_DAMAGE, m.x, lp);
                 }
               }
               bossMissiles.splice(i, 1);
@@ -3215,86 +3350,148 @@
         }
       }
 
-      function sweepDashAttack(x1, x2) {
+      function sweepDashAttack(x1, x2, p = player) {
         const left = Math.min(x1, x2) - 12;
-        const width = Math.abs(x2 - x1) + player.w + 24;
-        const top = player.y - 6;
-        const height = player.h + 12;
+        const width = Math.abs(x2 - x1) + p.w + 24;
+        const top = p.y - 6;
+        const height = p.h + 12;
         for (const o of orks) {
-          if (o.dying || player.dashHitIds.has(o.id)) continue;
+          if (o.dying || p.dashHitIds.has(o.id)) continue;
           if (rectsOverlap(left, top, width, height, o.x, o.y, o.w, o.h)) {
-            player.dashHitIds.add(o.id);
-            player.meleeHitIds.add(o.id);
-            damageOrk(o, getMeleeDamageFor(o), player.dashDir * MELEE_KNOCKBACK, -110, "melee");
+            p.dashHitIds.add(o.id);
+            p.meleeHitIds.add(o.id);
+            damageOrk(o, getMeleeDamageFor(o, p), p.dashDir * MELEE_KNOCKBACK, -110, "melee");
           }
         }
-        if (boss && !boss.dying && !player.dashHitIds.has("boss")) {
+        if (boss && !boss.dying && !p.dashHitIds.has("boss")) {
           if (rectsOverlap(left, top, width, height, boss.x, boss.y, boss.w, boss.h)) {
-            player.dashHitIds.add("boss");
-            player.meleeHitIds.add("boss");
-            const hitX = player.dashDir === 1 ? boss.x + 18 : boss.x + boss.w - 18;
+            p.dashHitIds.add("boss");
+            p.meleeHitIds.add("boss");
+            const hitX = p.dashDir === 1 ? boss.x + 18 : boss.x + boss.w - 18;
             damageBoss(BOSS_SWORD_DAMAGE, hitX, GROUND_Y - 38, "melee");
           }
         }
       }
 
-      function updatePlayerMelee(dt) {
-        if (player.meleeTimer > 0) {
-          const elapsed = MELEE_DURATION - player.meleeTimer;
+      function updatePlayerMelee(dt, p = player) {
+        if (p.meleeTimer > 0) {
+          const elapsed = MELEE_DURATION - p.meleeTimer;
           if (elapsed >= MELEE_ACTIVE_START && elapsed <= MELEE_ACTIVE_END) {
-            const hx = player.facing === 1
-              ? player.x + player.w - 4
-              : player.x - MELEE_RANGE_W + 4;
-            const hy = player.y + (player.h - MELEE_RANGE_H) * 0.5;
+            const hx = p.facing === 1
+              ? p.x + p.w - 4
+              : p.x - MELEE_RANGE_W + 4;
+            const hy = p.y + (p.h - MELEE_RANGE_H) * 0.5;
             for (const o of orks) {
-              if (o.dying || player.meleeHitIds.has(o.id)) continue;
+              if (o.dying || p.meleeHitIds.has(o.id)) continue;
               if (rectsOverlap(hx, hy, MELEE_RANGE_W, MELEE_RANGE_H, o.x, o.y, o.w, o.h)) {
-                player.meleeHitIds.add(o.id);
-                damageOrk(o, getMeleeDamageFor(o), player.facing * MELEE_KNOCKBACK, -110, "melee");
+                p.meleeHitIds.add(o.id);
+                damageOrk(o, getMeleeDamageFor(o, p), p.facing * MELEE_KNOCKBACK, -110, "melee");
               }
             }
             // Slash at Tau Boss feet for small damage
-            if (boss && !boss.dying && !player.meleeHitIds.has("boss")) {
+            if (boss && !boss.dying && !p.meleeHitIds.has("boss")) {
               if (rectsOverlap(hx, hy, MELEE_RANGE_W, MELEE_RANGE_H, boss.x, boss.y, boss.w, boss.h)) {
-                player.meleeHitIds.add("boss");
-                const hitX = player.facing === 1 ? boss.x + 18 : boss.x + boss.w - 18;
+                p.meleeHitIds.add("boss");
+                const hitX = p.facing === 1 ? boss.x + 18 : boss.x + boss.w - 18;
                 damageBoss(BOSS_SWORD_DAMAGE, hitX, GROUND_Y - 38, "melee");
               }
             }
           }
-          player.meleeTimer = Math.max(0, player.meleeTimer - dt);
+          p.meleeTimer = Math.max(0, p.meleeTimer - dt);
         }
       }
 
-      function updatePlayer(dt) {
-        // Cooldowns & timers
-        if (player.invulnTimer > 0) player.invulnTimer = Math.max(0, player.invulnTimer - dt);
-        if (player.shieldTimer > 0) player.shieldTimer = Math.max(0, player.shieldTimer - dt);
-        if (player.hitFlash > 0) player.hitFlash = Math.max(0, player.hitFlash - dt);
-        if (player.meleeCooldown > 0) player.meleeCooldown = Math.max(0, player.meleeCooldown - dt);
-        if (player.dashCooldown > 0) player.dashCooldown = Math.max(0, player.dashCooldown - dt);
-        if (player.infernoCooldown > 0) player.infernoCooldown = Math.max(0, player.infernoCooldown - dt);
-        if (player.infernoFlash > 0) player.infernoFlash = Math.max(0, player.infernoFlash - dt);
-        if (player.grappleCooldown > 0) player.grappleCooldown = Math.max(0, player.grappleCooldown - dt);
-        if (player.spinTimer > 0) player.spinTimer = Math.max(0, player.spinTimer - dt);
-        if (player.muzzleFlashTimer > 0) player.muzzleFlashTimer = Math.max(0, player.muzzleFlashTimer - dt);
-        if (player.tankRecoil > 0) player.tankRecoil = Math.max(0, player.tankRecoil - dt);
-        if (player.plasmaRecoil > 0) player.plasmaRecoil = Math.max(0, player.plasmaRecoil - dt);
+      function updatePlayer(dt, p = player) {
+        if (!p) return;
+        const pChIdx = p.chapterIdx !== undefined ? p.chapterIdx : chapterIndex;
+        const pStats = getChapterStats(pChIdx);
 
-        if (player.tankTimer > 0) {
-          player.tankTimer = Math.max(0, player.tankTimer - dt);
-          if (player.tankTimer === 0) {
-            exitPlayerTank();
+        // Fallen player: play fall & landing physics, then persist permanently as a corpse
+        if (p.dead) {
+          p.deathTimer += dt;
+          if (p.hitFlash > 0) p.hitFlash = Math.max(0, p.hitFlash - dt);
+          if (!p.onGround) {
+            p.vy += GRAVITY * dt;
+            p.x = Math.max(20, Math.min(WORLD_WIDTH - p.w - 20, p.x + p.vx * dt));
+            p.y += p.vy * dt;
+            if (p.y + p.h >= GROUND_Y) {
+              p.y = GROUND_Y - p.h;
+              p.vy = 0;
+              p.onGround = true;
+              if (!p.deathDustDone) {
+                p.deathDustDone = true;
+                const pcx = p.x + p.w * 0.5;
+                for (let i = 0; i < 10; i++) {
+                  const side = i % 2 === 0 ? -1 : 1;
+                  spawnParticle({
+                    x: pcx + side * (8 + Math.random() * 18),
+                    y: GROUND_Y - 2,
+                    vx: side * (35 + Math.random() * 85),
+                    vy: -20 - Math.random() * 55,
+                    life: 0.35 + Math.random() * 0.25,
+                    size: 6 + Math.random() * 5,
+                    endSize: 16,
+                    color: i % 2 === 0 ? "#7a6855" : "#4a4440",
+                    gravity: 140,
+                    drag: 0.92,
+                    alpha: 0.7
+                  });
+                }
+                camera.addShake(0.12, 4);
+              }
+            }
+          } else {
+            p.vx *= Math.pow(0.002, dt);
+            if (Math.abs(p.vx) < 2) p.vx = 0;
+            p.x = Math.max(20, Math.min(WORLD_WIDTH - p.w - 20, p.x + p.vx * dt));
+            p.y = GROUND_Y - p.h;
+            if (Math.random() < 0.04) {
+              spawnParticle({
+                x: p.x + p.w * 0.5 + p.fallDir * 12,
+                y: GROUND_Y - 10,
+                vx: (Math.random() - 0.5) * 14,
+                vy: -24 - Math.random() * 20,
+                life: 0.55 + Math.random() * 0.3,
+                size: 4,
+                endSize: 12,
+                color: "#524d4a",
+                gravity: -18,
+                drag: 0.96,
+                alpha: 0.35
+              });
+            }
+          }
+          return;
+        }
+
+        // Cooldowns & timers
+        if (p.invulnTimer > 0) p.invulnTimer = Math.max(0, p.invulnTimer - dt);
+        if (p.shieldTimer > 0) p.shieldTimer = Math.max(0, p.shieldTimer - dt);
+        if (p.hitFlash > 0) p.hitFlash = Math.max(0, p.hitFlash - dt);
+        if (p.meleeCooldown > 0) p.meleeCooldown = Math.max(0, p.meleeCooldown - dt);
+        if (p.dashCooldown > 0) p.dashCooldown = Math.max(0, p.dashCooldown - dt);
+        if (p.infernoCooldown > 0) p.infernoCooldown = Math.max(0, p.infernoCooldown - dt);
+        if (p.infernoFlash > 0) p.infernoFlash = Math.max(0, p.infernoFlash - dt);
+        if (p.grappleCooldown > 0) p.grappleCooldown = Math.max(0, p.grappleCooldown - dt);
+        if (p.spinTimer > 0) p.spinTimer = Math.max(0, p.spinTimer - dt);
+        if (p.muzzleFlashTimer > 0) p.muzzleFlashTimer = Math.max(0, p.muzzleFlashTimer - dt);
+        if (p.tankRecoil > 0) p.tankRecoil = Math.max(0, p.tankRecoil - dt);
+        if (p.plasmaRecoil > 0) p.plasmaRecoil = Math.max(0, p.plasmaRecoil - dt);
+
+        if (p.tankTimer > 0) {
+          p.tankTimer = Math.max(0, p.tankTimer - dt);
+          if (p.tankTimer === 0) {
+            exitPlayerTank(p);
           } else {
             // Exhaust smoke while driving player tank
-            player.tankExhaustTimer -= dt;
-            if (player.tankExhaustTimer <= 0) {
-              player.tankExhaustTimer = 0.22 + Math.random() * 0.16;
-              const pcx = player.x + player.w * 0.5;
+            p.tankExhaustTimer -= dt;
+            if (p.tankExhaustTimer <= 0) {
+              p.tankExhaustTimer = 0.22 + Math.random() * 0.16;
+              const pcx = p.x + p.w * 0.5;
               spawnParticle({
-                x: pcx - player.facing * 36,
-                y: player.y + 4,
-                vx: -player.facing * (15 + Math.random() * 20),
+                x: pcx - p.facing * 36,
+                y: p.y + 4,
+                vx: -p.facing * (15 + Math.random() * 20),
                 vy: -45 - Math.random() * 25,
                 life: 0.5 + Math.random() * 0.25,
                 size: 5,
@@ -3308,26 +3505,37 @@
           }
         }
 
-        const usePad = activeInputMode === "gamepad";
-        const useTouch = activeInputMode === "touch";
+        // In 2P mode: P1 (slot 0) = controller, P2 (slot 1) = keyboard
+        const usePad = twoPlayerMode ? p.slot === 0 : activeInputMode === "gamepad";
+        const useTouch = twoPlayerMode ? false : activeInputMode === "touch";
 
-        if (player.dashTimer > 0) {
+        if (p.dashTimer > 0) {
           // Active Dash: invulnerable, dashes past enemies and dodges bullets; attacking mid-dash sweeps the full dash path
-          const prevDashX = player.x;
-          player.dashTimer = Math.max(0, player.dashTimer - dt);
-          player.vx = player.dashDir * DASH_SPEED;
-          player.x += player.vx * dt;
-          player.x = Math.max(0, Math.min(WORLD_WIDTH - player.w, player.x));
+          const prevDashX = p.x;
+          p.dashTimer = Math.max(0, p.dashTimer - dt);
+          p.vx = p.dashDir * DASH_SPEED;
+          p.x += p.vx * dt;
+          p.x = Math.max(0, Math.min(WORLD_WIDTH - p.w, p.x));
+          if (twoPlayerMode) {
+            const other = p.slot === 0 ? player2 : player;
+            if (other && !other.dead) {
+              const otherCx = other.x + other.w * 0.5;
+              const maxSpan = CANVAS_W - 72;
+              const myCx = p.x + p.w * 0.5;
+              if (myCx < otherCx - maxSpan) p.x = Math.max(0, otherCx - maxSpan - p.w * 0.5);
+              if (myCx > otherCx + maxSpan) p.x = Math.min(WORLD_WIDTH - p.w, otherCx + maxSpan - p.w * 0.5);
+            }
+          }
 
           // Chapter-colored afterimage trail particles
-          const dashCols = CHAPTERS[chapterIndex].dashColors;
-          player.dashTrailAccum += dt;
-          while (player.dashTrailAccum >= 0.02) {
-            player.dashTrailAccum -= 0.02;
+          const dashCols = CHAPTERS[pChIdx].dashColors;
+          p.dashTrailAccum += dt;
+          while (p.dashTrailAccum >= 0.02) {
+            p.dashTrailAccum -= 0.02;
             spawnParticle({
-              x: player.x + player.w * 0.5,
-              y: player.y + player.h * 0.5,
-              vx: -player.dashDir * (40 + Math.random() * 60),
+              x: p.x + p.w * 0.5,
+              y: p.y + p.h * 0.5,
+              vx: -p.dashDir * (40 + Math.random() * 60),
               vy: (Math.random() - 0.5) * 40,
               life: 0.22,
               size: 14,
@@ -3340,78 +3548,80 @@
 
           // Allow chainsword attack while mid-dash, sweeping everyone along the full dash path
           if (
-            player.weapon === "sword" &&
-            player.tankTimer <= 0 &&
+            p.weapon === "sword" &&
+            p.tankTimer <= 0 &&
             (useTouch ? touch.wasPressed("attack") : usePad ? gamepad.wasPressed("attack") : input.wasPressed("Space"))
           ) {
-            if (player.meleeCooldown <= 0) {
-              player.meleeTimer = MELEE_DURATION;
-              player.meleeCooldown = MELEE_DURATION;
-              player.meleeHitIds.clear();
+            if (p.meleeCooldown <= 0) {
+              p.meleeTimer = MELEE_DURATION;
+              p.meleeCooldown = MELEE_DURATION;
+              p.meleeHitIds.clear();
               SFX.play("chainsword");
             }
-            if (!player.dashAttackActive) {
-              player.dashAttackActive = true;
-              sweepDashAttack(player.dashStartX, player.x);
+            if (!p.dashAttackActive) {
+              p.dashAttackActive = true;
+              sweepDashAttack(p.dashStartX, p.x, p);
             }
           }
-          if (player.dashAttackActive) {
-            sweepDashAttack(prevDashX, player.x);
+          if (p.dashAttackActive) {
+            sweepDashAttack(prevDashX, p.x, p);
           }
-          updatePlayerMelee(dt);
+          updatePlayerMelee(dt, p);
 
-          if (player.dashTimer === 0) {
-            player.dashAttackActive = false;
-            player.vx *= 0.25;
+          if (p.dashTimer === 0) {
+            p.dashAttackActive = false;
+            p.vx *= 0.25;
           }
           return;
         }
 
         // Trigger Special 1: Dash (Shift / 2x A,D,Arrows / A or B / Touch edge double-tap) — disabled while inside Tank or mid-air
         if (
-          player.tankTimer <= 0 &&
-          player.onGround &&
+          p.tankTimer <= 0 &&
+          p.onGround &&
           (useTouch
             ? touch.wasPressed("dash")
             : usePad
               ? gamepad.wasPressed("dash")
               : (input.wasPressed("ShiftLeft", "ShiftRight") || input.doubleTapDashDir !== 0)) &&
-          player.dashCooldown <= 0
+          p.dashCooldown <= 0
         ) {
           if (useTouch && touch.justPressed.dashDir !== 0) {
-            player.facing = touch.justPressed.dashDir;
+            p.facing = touch.justPressed.dashDir;
           } else if (!useTouch && !usePad && input.doubleTapDashDir !== 0) {
-            player.facing = input.doubleTapDashDir;
+            p.facing = input.doubleTapDashDir;
           }
-          input.lastLeftTapTime = 0;
-          input.lastRightTapTime = 0;
-          player.dashTimer = getChapterStats().dashDuration;
-          player.dashCooldown = getChapterStats().dashCooldown;
-          player.dashDir = player.facing;
-          player.dashStartX = player.x;
-          player.dashAttackActive = player.meleeTimer > 0 && player.weapon === "sword";
-          player.dashHitIds.clear();
-          player.dashTrailAccum = 0;
+          if (!useTouch && !usePad) {
+            input.lastLeftTapTime = 0;
+            input.lastRightTapTime = 0;
+          }
+          p.dashTimer = pStats.dashDuration;
+          p.dashCooldown = pStats.dashCooldown;
+          p.dashDir = p.facing;
+          p.dashStartX = p.x;
+          p.dashAttackActive = p.meleeTimer > 0 && p.weapon === "sword";
+          p.dashHitIds.clear();
+          p.dashTrailAccum = 0;
           camera.addShake(0.1, 3.5);
           SFX.play("dash");
-          spawnFloatingText(player.x + player.w * 0.5, player.y - 12, "DASH!", CHAPTERS[chapterIndex].dashColors[1]);
+          spawnFloatingText(p.x + p.w * 0.5, p.y - 12, "DASH!", CHAPTERS[pChIdx].dashColors[1]);
           return;
         }
 
         // Trigger Special 2: Chapter AOE (Enter / X or Y / Touch Super button) — Inferno / Ultraslash / Deathwing
         if (
           (useTouch ? touch.wasPressed("special") : usePad ? gamepad.wasPressed("special") : input.wasPressed("Enter", "NumpadEnter")) &&
-          player.infernoCooldown <= 0
+          p.infernoCooldown <= 0
         ) {
-          const sp = CHAPTERS[chapterIndex].special;
-          player.infernoCooldown = INFERNO_COOLDOWN;
-          player.infernoFlash = 0.3;
-          const pcx = player.x + player.w * 0.5;
-          const pcy = player.y + player.h * 0.5;
+          const sp = CHAPTERS[pChIdx].special;
+          p.infernoCooldown = INFERNO_COOLDOWN;
+          p.infernoFlash = 0.3;
+          const pcx = p.x + p.w * 0.5;
+          const pcy = p.y + p.h * 0.5;
 
           if (sp.id === "spin") {
-            player.spinTimer = SPIN_ANIM_DURATION;
-            player.meleeTimer = 0;
+            p.spinTimer = SPIN_ANIM_DURATION;
+            p.meleeTimer = 0;
             spawnSpinningAttackEffects(pcx, pcy);
             SFX.play("chainsword", 0.95);
             SFX.play("dash", 0.9);
@@ -3426,7 +3636,7 @@
             SFX.play("inferno");
             camera.addShake(INFERNO_SHAKE, 10);
           }
-          spawnFloatingText(pcx, player.y - 20, sp.callout, sp.calloutColor);
+          spawnFloatingText(pcx, p.y - 20, sp.callout, sp.calloutColor);
 
           // Erase all enemy projectiles (bullets, shells, boss orbs, boss missiles)
           const vanishProjectile = (px, py) => {
@@ -3453,7 +3663,6 @@
           bossOrbs.length = 0;
           bossMissiles.length = 0;
 
-          const specialStats = getChapterStats();
           for (const o of orks) {
             if (o.dying) continue;
             const ocx = o.x + o.w * 0.5;
@@ -3461,54 +3670,54 @@
             const dx = ocx - pcx;
             const dy = ocy - pcy;
             const dist = Math.hypot(dx, dy);
-            if (dist <= specialStats.specialRadius + o.w * 0.4) {
-              const dir = dx === 0 ? player.facing : dx / Math.abs(dx);
-              damageOrk(o, specialStats.specialDamage, dir * INFERNO_KNOCKBACK, INFERNO_POP_VY, sp.id);
+            if (dist <= pStats.specialRadius + o.w * 0.4) {
+              const dir = dx === 0 ? p.facing : dx / Math.abs(dx);
+              damageOrk(o, pStats.specialDamage, dir * INFERNO_KNOCKBACK, INFERNO_POP_VY, sp.id);
             }
           }
           if (boss && !boss.dying) {
             const bcx = boss.x + boss.w * 0.5;
             const dx = bcx - pcx;
-            if (Math.abs(dx) <= specialStats.specialRadius + boss.w * 0.5) {
-              damageBoss(specialStats.bossSpecialDamage, bcx, boss.y + boss.h * 0.55, sp.id);
+            if (Math.abs(dx) <= pStats.specialRadius + boss.w * 0.5) {
+              damageBoss(pStats.bossSpecialDamage, bcx, boss.y + boss.h * 0.55, sp.id);
             }
           }
         }
 
         // Trigger Grappling Hook ('/' key or touch hook button)
         if (
-          player.tankTimer <= 0 &&
-          !grapple &&
-          player.grappleCooldown <= 0 &&
+          p.tankTimer <= 0 &&
+          !getPlayerGrapple(p) &&
+          p.grappleCooldown <= 0 &&
           (useTouch ? touch.wasPressed("grapple") : !usePad && input.wasPressed("Slash"))
         ) {
-          player.grappleCooldown = GRAPPLE_COOLDOWN;
-          grapple = {
+          p.grappleCooldown = GRAPPLE_COOLDOWN;
+          setPlayerGrapple(p, {
             phase: "extend",
-            dir: player.facing,
-            x: player.x + (player.facing === 1 ? player.w : 0),
-            y: player.y + 28,
+            dir: p.facing,
+            x: p.x + (p.facing === 1 ? p.w : 0),
+            y: p.y + 28,
             dist: 0,
             target: null
-          };
+          });
           SFX.play("dash", 0.75);
-          spawnFloatingText(player.x + player.w * 0.5, player.y - 14, "GRAPPLE!", "#7ef4ff");
+          spawnFloatingText(p.x + p.w * 0.5, p.y - 14, "GRAPPLE!", "#7ef4ff");
         }
 
         // Trigger primary attack (Space / Shoulder buttons / Tap screen): Tank shell / Bolter / Melta / Chainsword
-        if ((useTouch ? touch.wasPressed("attack") : usePad ? gamepad.wasPressed("attack") : input.wasPressed("Space")) && player.meleeCooldown <= 0) {
-          if (player.tankTimer > 0) {
-            const pcx = player.x + player.w * 0.5;
-            const mx = pcx + player.facing * 56;
-            const my = player.y + 18;
-            player.meleeCooldown = PLAYER_TANK_FIRE_COOLDOWN;
-            player.tankRecoil = 0.2;
-            player.muzzleFlashTimer = 0.12;
+        if ((useTouch ? touch.wasPressed("attack") : usePad ? gamepad.wasPressed("attack") : input.wasPressed("Space")) && p.meleeCooldown <= 0) {
+          if (p.tankTimer > 0) {
+            const pcx = p.x + p.w * 0.5;
+            const mx = pcx + p.facing * 56;
+            const my = p.y + 18;
+            p.meleeCooldown = PLAYER_TANK_FIRE_COOLDOWN;
+            p.tankRecoil = 0.2;
+            p.muzzleFlashTimer = 0.12;
             playerProjectiles.push({
               kind: "tankShell",
               x: mx,
               y: my,
-              vx: player.facing * PLAYER_TANK_SHELL_VX,
+              vx: p.facing * PLAYER_TANK_SHELL_VX,
               vy: PLAYER_TANK_SHELL_VY,
               gravity: PLAYER_TANK_SHELL_GRAVITY,
               life: 3.0,
@@ -3520,7 +3729,7 @@
               spawnParticle({
                 x: mx,
                 y: my,
-                vx: player.facing * (120 + Math.random() * 140),
+                vx: p.facing * (120 + Math.random() * 140),
                 vy: -80 + (Math.random() - 0.5) * 110,
                 life: 0.12 + Math.random() * 0.1,
                 size: 4 + Math.random() * 4,
@@ -3531,21 +3740,21 @@
             }
             camera.addShake(0.08, 3);
             SFX.play("tank_fire");
-          } else if (player.weapon === "bolter") {
-            let mx = player.x + (player.facing === 1 ? player.w + 14 : -14);
-            let my = player.y + 28;
-            let bvx = player.facing * BOLTER_SPEED;
+          } else if (p.weapon === "bolter") {
+            let mx = p.x + (p.facing === 1 ? p.w + 14 : -14);
+            let my = p.y + 28;
+            let bvx = p.facing * BOLTER_SPEED;
             let bvy = 0;
-            const aim = getBossCockpitAim(player.x + player.w * 0.5, my, player.facing);
+            const aim = getBossCockpitAim(p.x + p.w * 0.5, my, p.facing);
             if (aim) {
-              mx = player.x + (player.facing === 1 ? player.w + 10 : -10);
-              my = player.y + 20;
+              mx = p.x + (p.facing === 1 ? p.w + 10 : -10);
+              my = p.y + 20;
               const d = Math.hypot(aim.bcx - mx, aim.bcy - my) || 1;
               bvx = ((aim.bcx - mx) / d) * BOLTER_SPEED;
               bvy = ((aim.bcy - my) / d) * BOLTER_SPEED;
             }
-            player.meleeCooldown = BOLTER_COOLDOWN;
-            player.muzzleFlashTimer = 0.08;
+            p.meleeCooldown = BOLTER_COOLDOWN;
+            p.muzzleFlashTimer = 0.08;
             playerProjectiles.push({
               kind: "bolter",
               x: mx,
@@ -3561,7 +3770,7 @@
               spawnParticle({
                 x: mx,
                 y: my,
-                vx: player.facing * (130 + Math.random() * 120),
+                vx: p.facing * (130 + Math.random() * 120),
                 vy: (Math.random() - 0.5) * 70,
                 life: 0.08 + Math.random() * 0.06,
                 size: 3 + Math.random() * 2.5,
@@ -3572,36 +3781,36 @@
             }
             camera.addShake(0.04, 1.8);
             SFX.play("bolter");
-            player.weaponAmmo--;
-            if (player.weaponAmmo <= 0) {
-              player.weapon = "sword";
-              player.weaponAmmo = 0;
+            p.weaponAmmo--;
+            if (p.weaponAmmo <= 0) {
+              p.weapon = "sword";
+              p.weaponAmmo = 0;
             }
-          } else if (player.weapon === "flamer") {
-            const mx = player.x + (player.facing === 1 ? player.w + 18 : -18);
-            const my = player.y + 30;
-            player.meleeCooldown = FLAMER_COOLDOWN;
-            player.muzzleFlashTimer = 0.2;
-            flameGouts.push({ life: FLAMER_DURATION, maxLife: FLAMER_DURATION, hitIds: new Set(), bossHit: false });
+          } else if (p.weapon === "flamer") {
+            const mx = p.x + (p.facing === 1 ? p.w + 18 : -18);
+            const my = p.y + 30;
+            p.meleeCooldown = FLAMER_COOLDOWN;
+            p.muzzleFlashTimer = 0.2;
+            flameGouts.push({ owner: p, life: FLAMER_DURATION, maxLife: FLAMER_DURATION, hitIds: new Set(), bossHit: false });
             SFX.play("inferno", 0.55);
             camera.addShake(0.12, 4);
-            spawnFloatingText(mx + player.facing * 70, my - 26, "FLAMER!", "#ffa040");
-            player.weaponAmmo--;
-            if (player.weaponAmmo <= 0) {
-              player.weapon = "sword";
-              player.weaponAmmo = 0;
+            spawnFloatingText(mx + p.facing * 70, my - 26, "FLAMER!", "#ffa040");
+            p.weaponAmmo--;
+            if (p.weaponAmmo <= 0) {
+              p.weapon = "sword";
+              p.weaponAmmo = 0;
             }
-          } else if (player.weapon === "plasma") {
-            const mx = player.x + (player.facing === 1 ? player.w + 14 : -14);
-            const my = player.y + 27;
-            player.meleeCooldown = PLASMA_COOLDOWN;
-            player.muzzleFlashTimer = 0.14;
-            player.plasmaRecoil = 0.18;
+          } else if (p.weapon === "plasma") {
+            const mx = p.x + (p.facing === 1 ? p.w + 14 : -14);
+            const my = p.y + 27;
+            p.meleeCooldown = PLASMA_COOLDOWN;
+            p.muzzleFlashTimer = 0.14;
+            p.plasmaRecoil = 0.18;
             playerProjectiles.push({
               kind: "plasma",
               x: mx,
               y: my,
-              vx: player.facing * PLASMA_SPEED,
+              vx: p.facing * PLASMA_SPEED,
               vy: 0,
               gravity: 0,
               life: 1.6,
@@ -3613,7 +3822,7 @@
               spawnParticle({
                 x: mx,
                 y: my,
-                vx: player.facing * (110 + Math.random() * 140),
+                vx: p.facing * (110 + Math.random() * 140),
                 vy: (Math.random() - 0.5) * 100,
                 life: 0.1 + Math.random() * 0.08,
                 size: 3.5 + Math.random() * 3,
@@ -3624,20 +3833,20 @@
             }
             SFX.play("melta", 0.45);
             camera.addShake(0.08, 3);
-            player.weaponAmmo--;
-            if (player.weaponAmmo <= 0) {
-              player.weapon = "sword";
-              player.weaponAmmo = 0;
+            p.weaponAmmo--;
+            if (p.weaponAmmo <= 0) {
+              p.weapon = "sword";
+              p.weaponAmmo = 0;
             }
-          } else if (player.weapon === "melta") {
-            const mx = player.x + (player.facing === 1 ? player.w + 16 : -16);
-            const my = player.y + 28;
-            player.meleeCooldown = MELTA_COOLDOWN;
-            player.muzzleFlashTimer = 0.16;
+          } else if (p.weapon === "melta") {
+            const mx = p.x + (p.facing === 1 ? p.w + 16 : -16);
+            const my = p.y + 28;
+            p.meleeCooldown = MELTA_COOLDOWN;
+            p.muzzleFlashTimer = 0.16;
             meltaBlasts.push({
               x: mx,
               y: my,
-              dir: player.facing,
+              dir: p.facing,
               length: MELTA_RANGE,
               life: 0.24,
               maxLife: 0.24
@@ -3647,9 +3856,9 @@
               const dist = Math.random() * MELTA_RANGE;
               const spreadY = (dist / MELTA_RANGE) * 34;
               spawnParticle({
-                x: mx + player.facing * dist,
+                x: mx + p.facing * dist,
                 y: my + (Math.random() * 2 - 1) * (6 + spreadY),
-                vx: player.facing * (80 + Math.random() * 180),
+                vx: p.facing * (80 + Math.random() * 180),
                 vy: (Math.random() - 0.5) * 90 - 20,
                 life: 0.16 + Math.random() * 0.18,
                 size: 4 + Math.random() * 6,
@@ -3662,30 +3871,30 @@
             }
             camera.addShake(0.2, 7.5);
             SFX.play("melta");
-            spawnFloatingText(mx + player.facing * 80, my - 26, "MELTA!", "#7ef4ff");
+            spawnFloatingText(mx + p.facing * 80, my - 26, "MELTA!", "#7ef4ff");
 
-            const bx = player.facing === 1 ? mx : mx - MELTA_RANGE;
+            const bx = p.facing === 1 ? mx : mx - MELTA_RANGE;
             const by = GROUND_Y - 110;
             const bw = MELTA_RANGE;
             const bh = 112;
             for (const o of orks) {
               if (o.dying) continue;
               if (rectsOverlap(bx, by, bw, bh, o.x, o.y, o.w, o.h)) {
-                damageOrk(o, MELTA_DAMAGE, player.facing * 120, 0, "melta");
+                damageOrk(o, MELTA_DAMAGE, p.facing * 120, 0, "melta");
               }
             }
             if (boss && !boss.dying && rectsOverlap(bx, by, bw, bh, boss.x, boss.y, boss.w, boss.h)) {
               damageBoss(BOSS_MELTA_DAMAGE, boss.x + boss.w * 0.5, boss.y + boss.h * 0.65, "melta");
             }
-            player.weaponAmmo--;
-            if (player.weaponAmmo <= 0) {
-              player.weapon = "sword";
-              player.weaponAmmo = 0;
+            p.weaponAmmo--;
+            if (p.weaponAmmo <= 0) {
+              p.weapon = "sword";
+              p.weaponAmmo = 0;
             }
           } else {
-            player.meleeTimer = MELEE_DURATION;
-            player.meleeCooldown = MELEE_DURATION;
-            player.meleeHitIds.clear();
+            p.meleeTimer = MELEE_DURATION;
+            p.meleeCooldown = MELEE_DURATION;
+            p.meleeHitIds.clear();
             SFX.play("chainsword");
           }
         }
@@ -3695,45 +3904,55 @@
         if (useTouch ? touch.isHeld("left") : usePad ? gamepad.isHeld("left") : input.isHeld("KeyA", "ArrowLeft")) moveDir -= 1;
         if (useTouch ? touch.isHeld("right") : usePad ? gamepad.isHeld("right") : input.isHeld("KeyD", "ArrowRight")) moveDir += 1;
 
-        const chSpeed = getChapterStats().speed;
-        const baseSpeed = player.tankTimer > 0 ? PLAYER_TANK_SPEED : chSpeed;
-        const speedMult = player.meleeTimer > 0 && player.tankTimer <= 0 ? 0.5 : 1.0;
-        if (player.onGround) {
+        const chSpeed = pStats.speed;
+        const baseSpeed = p.tankTimer > 0 ? PLAYER_TANK_SPEED : chSpeed;
+        const speedMult = p.meleeTimer > 0 && p.tankTimer <= 0 ? 0.5 : 1.0;
+        if (p.onGround) {
           if (moveDir !== 0) {
-            player.facing = moveDir;
-            player.vx = moveDir * baseSpeed * speedMult;
+            p.facing = moveDir;
+            p.vx = moveDir * baseSpeed * speedMult;
           } else {
             // Friction decay for knockback
-            player.vx *= Math.pow(0.001, dt);
-            if (Math.abs(player.vx) < 2) player.vx = 0;
+            p.vx *= Math.pow(0.001, dt);
+            if (Math.abs(p.vx) < 2) p.vx = 0;
           }
         } else {
           // Gentle air steering during tank-exit arc
           if (moveDir !== 0) {
-            player.facing = moveDir;
-            player.vx += moveDir * 420 * dt;
-            if (player.vx > chSpeed) player.vx = chSpeed;
-            if (player.vx < -chSpeed) player.vx = -chSpeed;
+            p.facing = moveDir;
+            p.vx += moveDir * 420 * dt;
+            if (p.vx > chSpeed) p.vx = chSpeed;
+            if (p.vx < -chSpeed) p.vx = -chSpeed;
           } else {
-            player.vx *= Math.pow(0.85, dt);
+            p.vx *= Math.pow(0.85, dt);
           }
         }
 
-        const prevX = player.x;
-        player.x += player.vx * dt;
-        player.x = Math.max(0, Math.min(WORLD_WIDTH - player.w, player.x));
-        if (player.onGround) {
-          player.walkDist += Math.abs(player.x - prevX);
+        const prevX = p.x;
+        p.x += p.vx * dt;
+        p.x = Math.max(0, Math.min(WORLD_WIDTH - p.w, p.x));
+        if (twoPlayerMode) {
+          const other = p.slot === 0 ? player2 : player;
+          if (other && !other.dead) {
+            const otherCx = other.x + other.w * 0.5;
+            const maxSpan = CANVAS_W - 72;
+            const myCx = p.x + p.w * 0.5;
+            if (myCx < otherCx - maxSpan) p.x = Math.max(0, otherCx - maxSpan - p.w * 0.5);
+            if (myCx > otherCx + maxSpan) p.x = Math.min(WORLD_WIDTH - p.w, otherCx + maxSpan - p.w * 0.5);
+          }
+        }
+        if (p.onGround) {
+          p.walkDist += Math.abs(p.x - prevX);
         }
 
-        if (!player.onGround) {
-          player.vy += GRAVITY * dt;
-          player.y += player.vy * dt;
-          if (player.y + player.h >= GROUND_Y) {
-            player.y = GROUND_Y - player.h;
-            player.vy = 0;
-            player.onGround = true;
-            const pcx = player.x + player.w * 0.5;
+        if (!p.onGround) {
+          p.vy += GRAVITY * dt;
+          p.y += p.vy * dt;
+          if (p.y + p.h >= GROUND_Y) {
+            p.y = GROUND_Y - p.h;
+            p.vy = 0;
+            p.onGround = true;
+            const pcx = p.x + p.w * 0.5;
             for (let i = 0; i < 5; i++) {
               const side = i % 2 === 0 ? -1 : 1;
               spawnParticle({
@@ -3752,21 +3971,21 @@
             }
           }
         } else {
-          player.y = GROUND_Y - player.h;
+          p.y = GROUND_Y - p.h;
         }
 
         // Player driving tank runs over grounded Gretchin and flattens them
-        if (player.tankTimer > 0) {
+        if (p.tankTimer > 0) {
           for (const o of orks) {
             if (!o.gretchin || o.dying || !o.onGround) continue;
-            if (rectsOverlap(player.x + 6, player.y + player.h - 28, player.w - 12, 30, o.x, o.y, o.w, o.h)) {
+            if (rectsOverlap(p.x + 6, p.y + p.h - 28, p.w - 12, 30, o.x, o.y, o.w, o.h)) {
               damageOrk(o, o.hp, 0, 0, "pancake");
             }
           }
         }
 
         // Update active melee swing
-        updatePlayerMelee(dt);
+        updatePlayerMelee(dt, p);
       }
 
       function updateTrapdoors(dt) {
@@ -3807,7 +4026,8 @@
             const kind = td.kind || "normal";
             const estW = kind === "big" ? BIG_ORK_W : kind === "gretchin" ? GRETCHIN_W : ORK_BASE_W;
             const o = createOrk(td.x + (td.w - estW) * 0.5, 0, true, kind);
-            const toPlayer = (player.x + player.w * 0.5) >= (td.x + td.w * 0.5) ? 1 : -1;
+            const targetP = getNearestLivingPlayer(td.x + td.w * 0.5);
+            const toPlayer = (targetP.x + targetP.w * 0.5) >= (td.x + td.w * 0.5) ? 1 : -1;
             const arcDir = Math.random() < 0.5 ? toPlayer : -toPlayer;
             o.x = td.x + (td.w - o.w) * 0.5;
             o.y = GROUND_Y - 4; // head just below surface
@@ -3857,13 +4077,14 @@
         }
       }
 
-      function updateGrapple(dt) {
-        if (!grapple) return;
-        const ox = player.x + (grapple.dir === 1 ? player.w : 0);
-        const oy = player.y + 28;
-        if (player.tankTimer > 0) {
-          if (grapple.target) grapple.target.grappled = false;
-          grapple = null;
+      function updateGrappleFor(p, dt) {
+        let g = getPlayerGrapple(p);
+        if (!g || !p) return;
+        const ox = p.x + (g.dir === 1 ? p.w : 0);
+        const oy = p.y + 28;
+        if (p.tankTimer > 0 || p.dead) {
+          if (g.target) g.target.grappled = false;
+          setPlayerGrapple(p, null);
           return;
         }
 
@@ -3888,24 +4109,24 @@
           }
         };
 
-        if (grapple.phase === "extend") {
-          grapple.x += grapple.dir * GRAPPLE_SPEED * dt;
-          grapple.y = oy;
-          grapple.dist += GRAPPLE_SPEED * dt;
+        if (g.phase === "extend") {
+          g.x += g.dir * GRAPPLE_SPEED * dt;
+          g.y = oy;
+          g.dist += GRAPPLE_SPEED * dt;
 
           // Check hit against living enemies
           for (const o of orks) {
             if (o.dying || o.grappled || o.grappleThrown) continue;
-            if (rectsOverlap(grapple.x - 10, grapple.y - 14, 20, 28, o.x, o.y, o.w, o.h)) {
+            if (rectsOverlap(g.x - 10, g.y - 14, 20, 28, o.x, o.y, o.w, o.h)) {
               if (o.big || o.tank) {
                 // Too heavy to reel: metallic clank sparks & retract
-                spawnHitSparks(grapple.x, grapple.y, -grapple.dir, 8, false);
+                spawnHitSparks(g.x, g.y, -g.dir, 8, false);
                 SFX.play("hit", 0.65);
-                grapple.phase = "retract";
+                g.phase = "retract";
               } else {
                 // Regular-sized enemy (normal Ork, Gretchin, Red Berserker): shock, damage, pull & throw back!
-                grapple.target = o;
-                grapple.phase = "reel";
+                g.target = o;
+                g.phase = "reel";
                 o.grappled = true;
                 o.shockTimer = GRAPPLE_SHOCK_TIME;
                 o.stunTimer = GRAPPLE_SHOCK_TIME;
@@ -3940,18 +4161,18 @@
             }
           }
 
-          if (grapple.dist >= GRAPPLE_RANGE || grapple.x < 10 || grapple.x > WORLD_WIDTH - 10) {
-            grapple.phase = "retract";
+          if (g.dist >= GRAPPLE_RANGE || g.x < 10 || g.x > WORLD_WIDTH - 10) {
+            g.phase = "retract";
           }
-        } else if (grapple.phase === "reel") {
-          const o = grapple.target;
+        } else if (g.phase === "reel") {
+          const o = g.target;
           if (!o || o.dying) {
-            grapple.target = null;
-            grapple.phase = "retract";
+            g.target = null;
+            g.phase = "retract";
             return;
           }
-          const tx = player.x + player.w * 0.5 - o.w * 0.5;
-          const ty = player.y + player.h * 0.5 - o.h * 0.5;
+          const tx = p.x + p.w * 0.5 - o.w * 0.5;
+          const ty = p.y + p.h * 0.5 - o.h * 0.5;
           const dx = tx - o.x;
           const dy = ty - o.y;
           const d = Math.hypot(dx, dy);
@@ -3963,38 +4184,40 @@
             o.grappled = false;
             o.grappleThrown = true;
             o.grappleHitIds = new Set();
-            o.vx = -grapple.dir * GRAPPLE_THROW_VX;
+            o.vx = -g.dir * GRAPPLE_THROW_VX;
             o.vy = GRAPPLE_THROW_VY;
             o.onGround = false;
             o.stunTimer = GRAPPLE_SHOCK_TIME;
             o.shockTimer = GRAPPLE_SHOCK_TIME;
             SFX.play("dash", 0.9);
             camera.addShake(0.12, 4.5);
-            grapple = null;
+            setPlayerGrapple(p, null);
             return;
           }
           const step = Math.min(d, GRAPPLE_REEL_SPEED * dt);
           o.x += (dx / d) * step;
           o.y += (dy / d) * step;
-          grapple.x = o.x + o.w * 0.5;
-          grapple.y = o.y + o.h * 0.5;
-        } else if (grapple.phase === "retract") {
-          const dx = ox - grapple.x;
-          const dy = oy - grapple.y;
+          g.x = o.x + o.w * 0.5;
+          g.y = o.y + o.h * 0.5;
+        } else if (g.phase === "retract") {
+          const dx = ox - g.x;
+          const dy = oy - g.y;
           const d = Math.hypot(dx, dy);
           const step = GRAPPLE_SPEED * 1.25 * dt;
           if (d <= step + 8) {
-            grapple = null;
+            setPlayerGrapple(p, null);
             return;
           }
-          grapple.x += (dx / d) * step;
-          grapple.y += (dy / d) * step;
+          g.x += (dx / d) * step;
+          g.y += (dy / d) * step;
         }
       }
 
-      function updateOrks(dt) {
-        const pCenterX = player.x + player.w * 0.5;
+      function updateGrapple(dt) {
+        updateGrappleFor(player, dt);
+      }
 
+      function updateOrks(dt) {
         for (let i = orks.length - 1; i >= 0; i--) {
           const o = orks[i];
 
@@ -4284,6 +4507,8 @@
           }
 
           const oCenterX = o.x + o.w * 0.5;
+          const targetP = getNearestLivingPlayer(oCenterX);
+          const pCenterX = targetP.x + targetP.w * 0.5;
           const distX = pCenterX - oCenterX;
           const absDist = Math.abs(distX);
 
@@ -4374,7 +4599,7 @@
             continue;
           }
 
-          const extraPlayerHalf = Math.max(0, (player.w - PLAYER_W) * 0.5);
+          const extraPlayerHalf = Math.max(0, (targetP.w - PLAYER_W) * 0.5);
           const attackReach = (o.big
             ? BIG_ORK_ATTACK_RANGE
             : o.gretchin
@@ -4406,9 +4631,9 @@
             if (o.windupTimer <= 0) {
               o.attackSwingTimer = o.berserker ? 0.12 : o.gretchin ? 0.16 : 0.24;
               o.attackCooldown = attackCd;
-              const verticalClose = Math.abs((o.y + o.h) - (player.y + player.h)) < 56;
+              const verticalClose = Math.abs((o.y + o.h) - (targetP.y + targetP.h)) < 56;
               if (absDist <= attackReach + 24 && verticalClose) {
-                damagePlayer(meleeDmg, oCenterX);
+                damagePlayer(meleeDmg, oCenterX, targetP);
               }
             }
           } else if (o.big && o.aimTimer > 0) {
@@ -4520,7 +4745,12 @@
       }
 
       function updateBullets(dt) {
-        const parryBox = getActiveSwordParryBox(player);
+        const living = getLivingPlayers();
+        const parryEntries = [];
+        for (const lp of living) {
+          const pb = getActiveSwordParryBox(lp);
+          if (pb) parryEntries.push({ p: lp, box: pb });
+        }
 
         for (let i = bullets.length - 1; i >= 0; i--) {
           const b = bullets[i];
@@ -4558,19 +4788,21 @@
           }
 
           // 1. Sword parry check (before player body check)
-          if (
-            parryBox &&
-            rectsOverlap(
-              b.x - rx, b.y - ry, rx * 2, ry * 2,
-              parryBox.x, parryBox.y, parryBox.w, parryBox.h
-            )
-          ) {
+          let parriedBy = null;
+          for (const entry of parryEntries) {
+            const pb = entry.box;
+            if (rectsOverlap(b.x - rx, b.y - ry, rx * 2, ry * 2, pb.x, pb.y, pb.w, pb.h)) {
+              parriedBy = entry.p;
+              break;
+            }
+          }
+          if (parriedBy) {
             bullets.splice(i, 1);
             const parryColors = ["#ffe066", "#7ef4ff", "#ffffff"];
             for (let s = 0; s < 10; s++) {
               const speed = 130 + Math.random() * 220;
               const spread = (Math.random() - 0.5) * 2.1;
-              const angle = player.facing >= 0 ? spread : Math.PI + spread;
+              const angle = parriedBy.facing >= 0 ? spread : Math.PI + spread;
               spawnParticle({
                 x: b.x,
                 y: b.y,
@@ -4599,16 +4831,15 @@
             continue;
           }
 
-          // 2. Dash dodge check — dash passes cleanly past projectiles
-          if (player.dashTimer > 0) {
-            continue;
-          }
-
-          // 3. Player hit check
-          if (rectsOverlap(b.x - rx, b.y - ry, rx * 2, ry * 2, player.x, player.y, player.w, player.h)) {
-            spawnHitSparks(b.x, b.y, b.vx >= 0 ? 1 : -1, 5, false);
-            damagePlayer(dmg, b.x);
-            bullets.splice(i, 1);
+          // 2. Player hit check (dash dodges bullets cleanly)
+          for (const lp of living) {
+            if (lp.dashTimer > 0) continue;
+            if (rectsOverlap(b.x - rx, b.y - ry, rx * 2, ry * 2, lp.x, lp.y, lp.w, lp.h)) {
+              spawnHitSparks(b.x, b.y, b.vx >= 0 ? 1 : -1, 5, false);
+              damagePlayer(dmg, b.x, lp);
+              bullets.splice(i, 1);
+              break;
+            }
           }
         }
       }
@@ -4701,24 +4932,25 @@
 
         for (let i = flameGouts.length - 1; i >= 0; i--) {
           const g = flameGouts[i];
+          const owner = g.owner || player;
           g.life -= dt;
-          if (g.life <= 0 || player.tankTimer > 0) {
+          if (g.life <= 0 || !owner || owner.dead || owner.tankTimer > 0) {
             flameGouts.splice(i, 1);
             continue;
           }
           const elapsed = g.maxLife - g.life;
           const reach = Math.min(1, elapsed / 0.16);
           const curLen = FLAMER_RANGE * reach;
-          const fx = player.x + (player.facing === 1 ? player.w + 18 : -18);
-          const fy = player.y + 30;
+          const fx = owner.x + (owner.facing === 1 ? owner.w + 18 : -18);
+          const fy = owner.y + 30;
           const flameColors = ["#fff6c2", "#ffd24d", "#ff8a1f", "#e8401a", "#c92b0e"];
           for (let k = 0; k < 5; k++) {
             const along = Math.random() * curLen * 0.2;
             const spd = 540 + Math.random() * 200;
             spawnParticle({
-              x: fx + player.facing * along,
+              x: fx + owner.facing * along,
               y: fy + (Math.random() - 0.5) * 6,
-              vx: player.facing * spd,
+              vx: owner.facing * spd,
               vy: (Math.random() - 0.5) * 115 - 24,
               life: 0.34 + Math.random() * 0.14,
               size: 6 + Math.random() * 5,
@@ -4731,9 +4963,9 @@
           }
           if (Math.random() < 0.45) {
             spawnParticle({
-              x: fx + player.facing * curLen * (0.65 + Math.random() * 0.35),
+              x: fx + owner.facing * curLen * (0.65 + Math.random() * 0.35),
               y: fy - 10 + (Math.random() - 0.5) * 18,
-              vx: player.facing * 75,
+              vx: owner.facing * 75,
               vy: -65 - Math.random() * 45,
               life: 0.58,
               size: 9,
@@ -4744,7 +4976,7 @@
               alpha: 0.42
             });
           }
-          const bx = player.facing === 1 ? fx : fx - curLen;
+          const bx = owner.facing === 1 ? fx : fx - curLen;
           const by = GROUND_Y - 120;
           const bw = curLen;
           const bh = 122;
@@ -4752,7 +4984,7 @@
             if (o.dying || g.hitIds.has(o.id)) continue;
             if (rectsOverlap(bx, by, bw, bh, o.x, o.y, o.w, o.h)) {
               g.hitIds.add(o.id);
-              damageOrk(o, FLAMER_INIT_DAMAGE, player.facing * 55, 0, "flamer");
+              damageOrk(o, FLAMER_INIT_DAMAGE, owner.facing * 55, 0, "flamer");
               if (!o.dying) {
                 o.burnTimer = FLAMER_BURN_DURATION;
                 o.burnTickTimer = FLAMER_BURN_TICK;
@@ -4965,10 +5197,17 @@
             }
           }
 
-          // Pickup check
-          if (rectsOverlap(item.x - 4, item.y - 4, item.w + 8, item.h + 8, player.x, player.y, player.w, player.h)) {
-            const px = player.x + player.w * 0.5;
-            const py = player.y + player.h * 0.5;
+          // Pickup check (any living player)
+          let picker = null;
+          for (const lp of getLivingPlayers()) {
+            if (rectsOverlap(item.x - 4, item.y - 4, item.w + 8, item.h + 8, lp.x, lp.y, lp.w, lp.h)) {
+              picker = lp;
+              break;
+            }
+          }
+          if (picker) {
+            const px = picker.x + picker.w * 0.5;
+            const py = picker.y + picker.h * 0.5;
             const burst = (count, colors, speedBase) => {
               for (let p = 0; p < count; p++) {
                 const a = (Math.PI * 2 * p) / count;
@@ -4987,55 +5226,55 @@
             };
 
             if (item.kind === "shield") {
-              player.shieldTimer = getShieldDuration();
+              picker.shieldTimer = getShieldDuration();
               SFX.play("pickup_powerup");
-              spawnFloatingText(px, player.y - 18, "SHIELD!", "#4de8ff");
+              spawnFloatingText(px, picker.y - 18, "SHIELD!", "#4de8ff");
               burst(14, ["#4de8ff", "#ffd24d"], 90);
             } else if (item.kind === "bigMedkit") {
-              player.hp = Math.min(player.maxHp, player.hp + BIG_MEDKIT_HEAL);
+              picker.hp = Math.min(picker.maxHp, picker.hp + BIG_MEDKIT_HEAL);
               SFX.play("pickup_big_medkit");
-              spawnFloatingText(px, player.y - 18, "LARGE MEDKIT!", "#5dff7a");
+              spawnFloatingText(px, picker.y - 18, "LARGE MEDKIT!", "#5dff7a");
               burst(18, ["#5dff7a", "#ffd24d", "#ffffff"], 80);
             } else if (item.kind === "bolter") {
-              player.weapon = "bolter";
-              player.weaponAmmo = BOLTER_AMMO;
+              picker.weapon = "bolter";
+              picker.weaponAmmo = BOLTER_AMMO;
               SFX.play("pickup_powerup");
-              spawnFloatingText(px, player.y - 18, "BOLTER!", "#ffcf40");
+              spawnFloatingText(px, picker.y - 18, "BOLTER!", "#ffcf40");
               burst(14, ["#ffcf40", "#ff9922"], 85);
             } else if (item.kind === "flamer") {
-              player.weapon = "flamer";
-              player.weaponAmmo = FLAMER_AMMO;
+              picker.weapon = "flamer";
+              picker.weaponAmmo = FLAMER_AMMO;
               SFX.play("pickup_powerup");
-              spawnFloatingText(px, player.y - 18, "HEAVY FLAMER!", "#ffa040");
+              spawnFloatingText(px, picker.y - 18, "HEAVY FLAMER!", "#ffa040");
               burst(16, ["#ffd24d", "#ff7a1f", "#ffffff"], 95);
             } else if (item.kind === "plasma") {
-              player.weapon = "plasma";
-              player.weaponAmmo = PLASMA_AMMO;
+              picker.weapon = "plasma";
+              picker.weaponAmmo = PLASMA_AMMO;
               SFX.play("pickup_powerup");
-              spawnFloatingText(px, player.y - 18, "PLASMA PISTOL!", "#9fd0ff");
+              spawnFloatingText(px, picker.y - 18, "PLASMA PISTOL!", "#9fd0ff");
               burst(16, ["#9fd0ff", "#b46bff", "#ffffff"], 95);
             } else if (item.kind === "melta") {
-              player.weapon = "melta";
-              player.weaponAmmo = MELTA_AMMO;
+              picker.weapon = "melta";
+              picker.weaponAmmo = MELTA_AMMO;
               SFX.play("pickup_powerup");
-              spawnFloatingText(px, player.y - 18, "MELTA GUN!", "#66eeff");
+              spawnFloatingText(px, picker.y - 18, "MELTA GUN!", "#66eeff");
               burst(16, ["#5ceeff", "#ffffff"], 95);
             } else if (item.kind === "powerSword") {
-              player.hasPowerSword = true;
-              player.weapon = "sword";
-              player.weaponAmmo = 0;
+              picker.hasPowerSword = true;
+              picker.weapon = "sword";
+              picker.weaponAmmo = 0;
               SFX.play("pickup_powerup");
-              spawnFloatingText(px, player.y - 22, "POWER SWORD!", "#7ef4ff");
+              spawnFloatingText(px, picker.y - 22, "POWER SWORD!", "#7ef4ff");
               burst(20, ["#7ef4ff", "#ffe066", "#ffffff"], 110);
             } else if (item.kind === "tank") {
-              enterPlayerTank();
+              enterPlayerTank(picker);
               SFX.play("pickup_tank");
-              spawnFloatingText(player.x + player.w * 0.5, player.y - 18, "TANK!", "#ff5544");
+              spawnFloatingText(picker.x + picker.w * 0.5, picker.y - 18, "TANK!", "#ff5544");
               burst(18, ["#ff5544", "#ffd24d"], 100);
             } else {
-              player.hp = Math.min(player.maxHp, player.hp + MEDKIT_HEAL);
+              picker.hp = Math.min(picker.maxHp, picker.hp + MEDKIT_HEAL);
               SFX.play("pickup_medkit");
-              spawnFloatingText(px, player.y - 18, "MEDKIT!", "#5dff7a");
+              spawnFloatingText(px, picker.y - 18, "MEDKIT!", "#5dff7a");
               burst(12, ["#5dff7a", "#ffffff"], 70);
             }
             items.splice(i, 1);
@@ -5378,7 +5617,8 @@
             ctx.fillStyle = "#f0f4f8";
             ctx.strokeStyle = "rgba(13, 15, 20, 0.55)";
             ctx.lineWidth = 0.6;
-            if (chapterIndex === 0) {
+            const dChIdx = p.chapterIdx !== undefined ? p.chapterIdx : chapterIndex;
+            if (dChIdx === 0) {
               // Blood Angels teardrop
               ctx.beginPath();
               ctx.moveTo(-6, -8.5);
@@ -5388,7 +5628,7 @@
               ctx.closePath();
               ctx.fill();
               ctx.stroke();
-            } else if (chapterIndex === 1) {
+            } else if (dChIdx === 1) {
               // Ultramarines inverted Omega
               ctx.beginPath();
               ctx.arc(-6, -2.5, 4.6, -0.25, Math.PI + 0.25, false);
@@ -6118,17 +6358,19 @@
       }
 
       function drawPlayer(ctx, p) {
+        if (!p) return;
+        const pChIdx = p.chapterIdx !== undefined ? p.chapterIdx : chapterIndex;
         const cx = p.x + p.w * 0.5;
         const cy = p.y + p.h * 0.5;
 
-        // Invulnerability blink after hit
-        if (p.invulnTimer > 0 && p.dashTimer <= 0) {
+        // Invulnerability blink after hit (never blink fallen corpse)
+        if (!p.dead && p.invulnTimer > 0 && p.dashTimer <= 0) {
           if (Math.floor(p.invulnTimer * 18) % 2 === 0) return;
         }
 
         // Blood Angel Tank mode!
         if (p.tankTimer > 0) {
-          const armor = CHAPTERS[chapterIndex].armor;
+          const armor = CHAPTERS[pChIdx].armor;
           const bottomY = p.y + p.h;
           const flash = p.hitFlash > 0;
           const recoilShift = p.tankRecoil > 0 ? 6 : 0;
@@ -6260,21 +6502,45 @@
               ctx.restore();
             }
           }
+          if (twoPlayerMode && !p.dead) {
+            ctx.save();
+            ctx.font = "bold 12px 'Trebuchet MS', Arial, sans-serif";
+            ctx.textAlign = "center";
+            ctx.fillStyle = "#000";
+            ctx.fillText(p.slot === 1 ? "P2" : "P1", cx + 1, p.y - 9);
+            ctx.fillStyle = p.slot === 1 ? "#ffe066" : "#7ef4ff";
+            ctx.fillText(p.slot === 1 ? "P2" : "P1", cx, p.y - 10);
+            ctx.restore();
+          }
           return;
         }
 
-        // Ground shadow (scales down gently while airborne after exiting tank)
+        // Ground shadow (scales down gently while airborne; widens for fallen corpse)
         const shadowHeightFactor = Math.max(0.35, 1 - (GROUND_Y - (p.y + p.h)) / 220);
         ctx.save();
         ctx.fillStyle = `rgba(0,0,0,${0.45 * shadowHeightFactor})`;
         ctx.beginPath();
-        ctx.ellipse(cx, GROUND_Y + 2, 22 * shadowHeightFactor, 6 * shadowHeightFactor, 0, 0, Math.PI * 2);
+        if (p.dead) {
+          const fallT = Math.min(1, p.deathTimer / 0.55);
+          ctx.ellipse(cx + p.fallDir * 24 * fallT, GROUND_Y + 2, 22 + 16 * fallT, 6.5, 0, 0, Math.PI * 2);
+        } else {
+          ctx.ellipse(cx, GROUND_Y + 2, 22 * shadowHeightFactor, 6 * shadowHeightFactor, 0, 0, Math.PI * 2);
+        }
         ctx.fill();
         ctx.restore();
 
-        const sp = CHAPTERS[chapterIndex].special;
+        const sp = CHAPTERS[pChIdx].special;
         ctx.save();
-        ctx.translate(cx, cy);
+        if (p.dead) {
+          const fallT = Math.min(1, p.deathTimer / 0.55);
+          const fallEase = 1 - Math.pow(1 - fallT, 3);
+          const pivotY = p.y + p.h - 4;
+          ctx.translate(cx, pivotY);
+          ctx.rotate(p.fallDir * Math.PI * 0.48 * fallEase);
+          ctx.translate(0, cy - pivotY);
+        } else {
+          ctx.translate(cx, cy);
+        }
         if (p.spinTimer > 0) {
           const spinT = 1 - p.spinTimer / SPIN_ANIM_DURATION;
           const spinScaleX = Math.cos(spinT * Math.PI * 6);
@@ -6311,7 +6577,7 @@
         }
 
         const flash = p.hitFlash > 0;
-        const armor = CHAPTERS[chapterIndex].armor;
+        const armor = CHAPTERS[pChIdx].armor;
         if (USE_DETAILED_MARINE && (p.weapon === "bolter" || p.weapon === "sword")) {
           drawPlayerDetailedBody(ctx, p, cx, flash, armor);
         } else {
@@ -6394,11 +6660,11 @@
         ctx.lineWidth = 1.5;
         ctx.stroke();
 
-        // Helmet crest / grill & visor slit
+        // Helmet crest / grill & visor slit (extinguished dark visor when fallen)
         if (!flash) {
-          ctx.fillStyle = armor.visorBg;
+          ctx.fillStyle = p.dead ? "#0b0c0e" : armor.visorBg;
           ctx.fillRect(0, -28, 9, 4.5);
-          ctx.fillStyle = armor.visor;
+          ctx.fillStyle = p.dead ? "#111316" : armor.visor;
           ctx.fillRect(2, -27, 6, 2.5);
           // Mouth grill lines
           ctx.fillStyle = armor.grill;
@@ -6778,6 +7044,18 @@
             ctx.stroke();
             ctx.restore();
           }
+        }
+
+        // Overhead player tag in 2P co-op mode while living
+        if (twoPlayerMode && !p.dead) {
+          ctx.save();
+          ctx.font = "bold 12px 'Trebuchet MS', Arial, sans-serif";
+          ctx.textAlign = "center";
+          ctx.fillStyle = "#000";
+          ctx.fillText(p.slot === 1 ? "P2" : "P1", cx + 1, p.y - 9);
+          ctx.fillStyle = p.slot === 1 ? "#ffe066" : "#7ef4ff";
+          ctx.fillText(p.slot === 1 ? "P2" : "P1", cx, p.y - 10);
+          ctx.restore();
         }
       }
 
@@ -8797,12 +9075,14 @@
 
         // Heavy Flamer flickering fire streams reaching full range
         for (const g of flameGouts) {
+          const owner = g.owner || player;
+          if (!owner) continue;
           const reach = Math.min(1, (g.maxLife - g.life) / 0.16);
           const curLen = FLAMER_RANGE * reach;
           const a = Math.min(1, (g.life / g.maxLife) * 2.2);
-          const fx = player.x + (player.facing === 1 ? player.w + 18 : -18);
-          const fy = player.y + 30;
-          const endX = fx + player.facing * curLen;
+          const fx = owner.x + (owner.facing === 1 ? owner.w + 18 : -18);
+          const fy = owner.y + 30;
+          const endX = fx + owner.facing * curLen;
           const jitter = Math.sin(titleBlinkTimer * 40) * 6;
           const spread = 46 * reach + 8;
           ctx.save();
@@ -8823,15 +9103,15 @@
           ctx.fill();
 
           // Bright white-yellow inner core stream
-          const coreGrad = ctx.createLinearGradient(fx, fy, fx + player.facing * curLen * 0.85, fy);
+          const coreGrad = ctx.createLinearGradient(fx, fy, fx + owner.facing * curLen * 0.85, fy);
           coreGrad.addColorStop(0, `rgba(255, 255, 235, ${(0.9 * a).toFixed(3)})`);
           coreGrad.addColorStop(0.65, `rgba(255, 200, 70, ${(0.45 * a).toFixed(3)})`);
           coreGrad.addColorStop(1, "rgba(255, 130, 20, 0)");
           ctx.fillStyle = coreGrad;
           ctx.beginPath();
           ctx.moveTo(fx, fy - 3.5);
-          ctx.lineTo(fx + player.facing * curLen * 0.85, fy - spread * 0.36 + jitter * 0.5);
-          ctx.lineTo(fx + player.facing * curLen * 0.85, fy + spread * 0.36 + jitter * 0.5);
+          ctx.lineTo(fx + owner.facing * curLen * 0.85, fy - spread * 0.36 + jitter * 0.5);
+          ctx.lineTo(fx + owner.facing * curLen * 0.85, fy + spread * 0.36 + jitter * 0.5);
           ctx.lineTo(fx, fy + 3.5);
           ctx.closePath();
           ctx.fill();
@@ -9087,174 +9367,156 @@
       }
 
       function drawHUD() {
-        // Top-left: Player HP bar (red) + cooldown bars
         const padX = 20;
         const padY = 18;
 
-        // HP bar
-        const hpW = 220;
-        const hpH = 22;
-        ctx.fillStyle = "rgba(15, 5, 5, 0.8)";
-        ctx.fillRect(padX, padY, hpW, hpH);
-        const hpRatio = player.hp / player.maxHp;
-        if (!cachedHpGrad) {
-          cachedHpGrad = ctx.createLinearGradient(padX, padY, padX, padY + hpH);
-          cachedHpGrad.addColorStop(0, "#e62e2e");
-          cachedHpGrad.addColorStop(1, "#8c0e0e");
-        }
-        ctx.fillStyle = cachedHpGrad;
-        ctx.fillRect(padX + 2, padY + 2, (hpW - 4) * hpRatio, hpH - 4);
-        ctx.strokeStyle = "#d4a637";
-        ctx.lineWidth = 2;
-        ctx.strokeRect(padX, padY, hpW, hpH);
-
-        ctx.font = "bold 13px 'Trebuchet MS', Arial, sans-serif";
-        ctx.fillStyle = "#fff";
-        ctx.textAlign = "left";
-        ctx.fillText(`HP  ${player.hp} / ${player.maxHp}`, padX + 8, padY + 15);
-
-        // Cooldown bar helper
-        const drawCooldownBar = (y, label, remaining, maxCd, colorReady, colorFill) => {
-          const w = 220;
-          const h = 18;
-          const ready = remaining <= 0;
-          const progress = ready ? 1 : 1 - remaining / maxCd;
+        const drawPlayerPanel = (p, px, py, prefix, usePadHud, useTouchHud) => {
+          if (!p) return;
+          const pChIdx = p.chapterIdx !== undefined ? p.chapterIdx : chapterIndex;
+          const pCh = CHAPTERS[pChIdx];
+          const pStats = getChapterStats(pChIdx);
+          const hpW = 220;
+          const hpH = 22;
 
           ctx.fillStyle = "rgba(15, 5, 5, 0.8)";
-          ctx.fillRect(padX, y, w, h);
+          ctx.fillRect(px, py, hpW, hpH);
+          const hpRatio = Math.max(0, p.hp / p.maxHp);
+          if (p.dead) {
+            ctx.fillStyle = "rgba(65, 22, 22, 0.9)";
+            ctx.fillRect(px + 2, py + 2, hpW - 4, hpH - 4);
+          } else {
+            if (p.slot === 0 && !twoPlayerMode) {
+              if (!cachedHpGrad) {
+                cachedHpGrad = ctx.createLinearGradient(px, py, px, py + hpH);
+                cachedHpGrad.addColorStop(0, "#e62e2e");
+                cachedHpGrad.addColorStop(1, "#8c0e0e");
+              }
+              ctx.fillStyle = cachedHpGrad;
+            } else {
+              const grad = ctx.createLinearGradient(px, py, px, py + hpH);
+              grad.addColorStop(0, pCh.armor.pauldronFront || "#e62e2e");
+              grad.addColorStop(1, pCh.armor.backpack || "#8c0e0e");
+              ctx.fillStyle = grad;
+            }
+            ctx.fillRect(px + 2, py + 2, (hpW - 4) * hpRatio, hpH - 4);
+          }
+          ctx.strokeStyle = p.dead ? "#7a4444" : "#d4a637";
+          ctx.lineWidth = 2;
+          ctx.strokeRect(px, py, hpW, hpH);
 
-          ctx.fillStyle = ready ? colorReady : colorFill;
-          ctx.fillRect(padX + 2, y + 2, (w - 4) * progress, h - 4);
-
-          ctx.strokeStyle = ready ? "#ffd97d" : "#5e4a3d";
-          ctx.lineWidth = 1.5;
-          ctx.strokeRect(padX, y, w, h);
-
-          ctx.font = "bold 11px 'Trebuchet MS', Arial, sans-serif";
-          ctx.fillStyle = ready ? "#fff" : "#d9ccc1";
+          ctx.font = "bold 13px 'Trebuchet MS', Arial, sans-serif";
+          ctx.fillStyle = p.dead ? "#ff8888" : "#fff";
           ctx.textAlign = "left";
-          ctx.fillText(label, padX + 7, y + 13);
+          const hpLabel = p.dead ? `${prefix}FALLEN` : `${prefix}HP  ${p.hp} / ${p.maxHp}`;
+          ctx.fillText(hpLabel, px + 8, py + 15);
+          if (twoPlayerMode && !p.dead) {
+            ctx.textAlign = "right";
+            ctx.font = "bold 10px 'Trebuchet MS', Arial, sans-serif";
+            ctx.fillStyle = p.slot === 0 ? "#7ef4ff" : "#ffe066";
+            ctx.fillText(p.slot === 0 ? "PAD" : "KB", px + hpW - 7, py + 14.5);
+          }
 
-          ctx.textAlign = "right";
-          ctx.fillText(ready ? "READY" : `${remaining.toFixed(1)}s`, padX + w - 7, y + 13);
+          if (p.dead) return;
+
+          // Cooldown bar helper
+          const drawCooldownBar = (y, label, remaining, maxCd, colorReady, colorFill) => {
+            const w = 220;
+            const h = 18;
+            const ready = remaining <= 0;
+            const progress = ready ? 1 : 1 - remaining / maxCd;
+
+            ctx.fillStyle = "rgba(15, 5, 5, 0.8)";
+            ctx.fillRect(px, y, w, h);
+
+            ctx.fillStyle = ready ? colorReady : colorFill;
+            ctx.fillRect(px + 2, y + 2, (w - 4) * progress, h - 4);
+
+            ctx.strokeStyle = ready ? "#ffd97d" : "#5e4a3d";
+            ctx.lineWidth = 1.5;
+            ctx.strokeRect(px, y, w, h);
+
+            ctx.font = "bold 11px 'Trebuchet MS', Arial, sans-serif";
+            ctx.fillStyle = ready ? "#fff" : "#d9ccc1";
+            ctx.textAlign = "left";
+            ctx.fillText(label, px + 7, y + 13);
+
+            ctx.textAlign = "right";
+            ctx.fillText(ready ? "READY" : `${remaining.toFixed(1)}s`, px + w - 7, y + 13);
+          };
+
+          const sp = pCh.special;
+          const dashHudLabel = useTouchHud ? "DASH" : usePadHud ? "A/B: DASH" : "SHIFT: DASH";
+          const specialHudLabel = useTouchHud
+            ? sp.titleLabel.toUpperCase()
+            : usePadHud
+              ? `X/Y: ${sp.titleLabel.toUpperCase()}`
+              : sp.hudLabel;
+          drawCooldownBar(py + 30, dashHudLabel, p.dashCooldown, pStats.dashCooldown, "#c43025", "#5e1c17");
+          drawCooldownBar(
+            py + 54,
+            specialHudLabel,
+            p.infernoCooldown,
+            INFERNO_COOLDOWN,
+            sp.hudReady,
+            sp.hudCharge
+          );
+          const grappleHudLabel = useTouchHud ? "GRAPPLE" : usePadHud ? "GRAPPLE" : "/: GRAPPLE";
+          drawCooldownBar(
+            py + 78,
+            grappleHudLabel,
+            p.grappleCooldown,
+            GRAPPLE_COOLDOWN,
+            "#1f9cd1",
+            "#103f5c"
+          );
+
+          // Stacked active status bars (Shield / Tank / Bolter / Flamer / Plasma / Melta / Power Sword)
+          let statusY = py + 102;
+          const drawStatusBar = (label, valueText, ratio, bgColor, fillColor, borderColor) => {
+            const sw = 220;
+            const sh = 18;
+            ctx.fillStyle = bgColor;
+            ctx.fillRect(px, statusY, sw, sh);
+            ctx.fillStyle = fillColor;
+            ctx.fillRect(px + 2, statusY + 2, (sw - 4) * Math.max(0, Math.min(1, ratio)), sh - 4);
+            ctx.strokeStyle = borderColor;
+            ctx.lineWidth = 1.5;
+            ctx.strokeRect(px, statusY, sw, sh);
+
+            ctx.font = "bold 11px 'Trebuchet MS', Arial, sans-serif";
+            ctx.fillStyle = "#fff";
+            ctx.textAlign = "left";
+            ctx.fillText(label, px + 7, statusY + 13);
+            ctx.textAlign = "right";
+            ctx.fillText(valueText, px + sw - 7, statusY + 13);
+            statusY += 24;
+          };
+
+          if (p.shieldTimer > 0) {
+            drawStatusBar("SHIELD", "", p.shieldTimer / getShieldDuration(), "rgba(10, 20, 28, 0.85)", "#1b9cd1", "#7ef4ff");
+          }
+          if (p.tankTimer > 0) {
+            drawStatusBar("TANK", "", p.tankTimer / PLAYER_TANK_DURATION, "rgba(28, 8, 8, 0.85)", "#c41e1e", "#ffd24d");
+          }
+          if (p.weapon === "bolter") {
+            drawStatusBar("BOLTER", "", p.weaponAmmo / BOLTER_AMMO, "rgba(28, 20, 8, 0.85)", "#d49820", "#ffe066");
+          } else if (p.weapon === "flamer") {
+            drawStatusBar("HEAVY FLAMER", "", p.weaponAmmo / FLAMER_AMMO, "rgba(34, 16, 6, 0.88)", "#ff8a1f", "#ffd24d");
+          } else if (p.weapon === "plasma") {
+            drawStatusBar("PLASMA PISTOL", "", p.weaponAmmo / PLASMA_AMMO, "rgba(6, 22, 34, 0.88)", "#2dc8f0", "#ccf9ff");
+          } else if (p.weapon === "melta") {
+            drawStatusBar("MELTA", "", p.weaponAmmo / MELTA_AMMO, "rgba(8, 24, 34, 0.88)", "#38dcff", "#ccfaff");
+          }
+          if (p.hasPowerSword && p.weapon === "sword") {
+            drawStatusBar("POWER SWORD", "", 1, "rgba(8, 24, 34, 0.88)", "#2fbde6", "#ffe066");
+          }
         };
 
-        const sp = CHAPTERS[chapterIndex].special;
-        const usePadHud = activeInputMode === "gamepad";
-        const useTouchHud = activeInputMode === "touch";
-        const dashHudLabel = useTouchHud ? "DASH" : usePadHud ? "A/B: DASH" : "SHIFT: DASH";
-        const specialHudLabel = useTouchHud
-          ? sp.titleLabel.toUpperCase()
-          : usePadHud
-            ? `X/Y: ${sp.titleLabel.toUpperCase()}`
-            : sp.hudLabel;
-        drawCooldownBar(padY + 30, dashHudLabel, player.dashCooldown, getChapterStats().dashCooldown, "#c43025", "#5e1c17");
-        drawCooldownBar(
-          padY + 54,
-          specialHudLabel,
-          player.infernoCooldown,
-          INFERNO_COOLDOWN,
-          sp.hudReady,
-          sp.hudCharge
-        );
-        const grappleHudLabel = useTouchHud ? "GRAPPLE" : usePadHud ? "GRAPPLE" : "/: GRAPPLE";
-        drawCooldownBar(
-          padY + 78,
-          grappleHudLabel,
-          player.grappleCooldown,
-          GRAPPLE_COOLDOWN,
-          "#1f9cd1",
-          "#103f5c"
-        );
-
-        // Stacked active status bars (Shield / Tank / Bolter / Melta)
-        let statusY = padY + 102;
-        const drawStatusBar = (label, valueText, ratio, bgColor, fillColor, borderColor) => {
-          const sw = 220;
-          const sh = 18;
-          ctx.fillStyle = bgColor;
-          ctx.fillRect(padX, statusY, sw, sh);
-          ctx.fillStyle = fillColor;
-          ctx.fillRect(padX + 2, statusY + 2, (sw - 4) * Math.max(0, Math.min(1, ratio)), sh - 4);
-          ctx.strokeStyle = borderColor;
-          ctx.lineWidth = 1.5;
-          ctx.strokeRect(padX, statusY, sw, sh);
-
-          ctx.font = "bold 11px 'Trebuchet MS', Arial, sans-serif";
-          ctx.fillStyle = "#fff";
-          ctx.textAlign = "left";
-          ctx.fillText(label, padX + 7, statusY + 13);
-          ctx.textAlign = "right";
-          ctx.fillText(valueText, padX + sw - 7, statusY + 13);
-          statusY += 24;
-        };
-
-        if (player.shieldTimer > 0) {
-          drawStatusBar(
-            "SHIELD",
-            "",
-            player.shieldTimer / getShieldDuration(),
-            "rgba(10, 20, 28, 0.85)",
-            "#1b9cd1",
-            "#7ef4ff"
-          );
-        }
-        if (player.tankTimer > 0) {
-          drawStatusBar(
-            "TANK",
-            "",
-            player.tankTimer / PLAYER_TANK_DURATION,
-            "rgba(28, 8, 8, 0.85)",
-            "#c41e1e",
-            "#ffd24d"
-          );
-        }
-        if (player.weapon === "bolter") {
-          drawStatusBar(
-            "BOLTER",
-            "",
-            player.weaponAmmo / BOLTER_AMMO,
-            "rgba(28, 20, 8, 0.85)",
-            "#d49820",
-            "#ffe066"
-          );
-        } else if (player.weapon === "flamer") {
-          drawStatusBar(
-            "HEAVY FLAMER",
-            "",
-            player.weaponAmmo / FLAMER_AMMO,
-            "rgba(34, 16, 6, 0.88)",
-            "#ff8a1f",
-            "#ffd24d"
-          );
-        } else if (player.weapon === "plasma") {
-          drawStatusBar(
-            "PLASMA PISTOL",
-            "",
-            player.weaponAmmo / PLASMA_AMMO,
-            "rgba(6, 22, 34, 0.88)",
-            "#2dc8f0",
-            "#ccf9ff"
-          );
-        } else if (player.weapon === "melta") {
-          drawStatusBar(
-            "MELTA",
-            "",
-            player.weaponAmmo / MELTA_AMMO,
-            "rgba(8, 24, 34, 0.88)",
-            "#38dcff",
-            "#ccfaff"
-          );
-        }
-        if (player.hasPowerSword && player.weapon === "sword") {
-          drawStatusBar(
-            "POWER SWORD",
-            "",
-            1,
-            "rgba(8, 24, 34, 0.88)",
-            "#2fbde6",
-            "#ffe066"
-          );
+        if (twoPlayerMode && player2) {
+          drawPlayerPanel(player, padX, padY, "P1 ", true, false);
+          drawPlayerPanel(player2, CANVAS_W - padX - 220, padY + 54, "P2 ", false, false);
+        } else {
+          drawPlayerPanel(player, padX, padY, "", activeInputMode === "gamepad", activeInputMode === "touch");
         }
 
         // Large top-center Tau Commander Boss Health Bar (appears after landing thud)
@@ -9341,14 +9603,16 @@
         ctx.restore();
 
         // Active input device badge (bottom-right)
+        const usePadHud = activeInputMode === "gamepad";
+        const useTouchHud = activeInputMode === "touch";
         ctx.save();
         ctx.textAlign = "right";
         ctx.font = "bold 12px 'Trebuchet MS', Arial, sans-serif";
         ctx.fillStyle = "rgba(0, 0, 0, 0.55)";
         const ctrlW = 128;
         ctx.fillRect(CANVAS_W - padX - ctrlW, CANVAS_H - 30, ctrlW, 20);
-        ctx.fillStyle = useTouchHud ? "#7ef4ff" : usePadHud ? "#5dff7a" : "#d9c8b8";
-        const ctrlText = useTouchHud ? "CTRL: TOUCH" : usePadHud ? "CTRL: GAMEPAD" : "CTRL: KEYBOARD";
+        ctx.fillStyle = twoPlayerMode ? "#5dff7a" : useTouchHud ? "#7ef4ff" : usePadHud ? "#5dff7a" : "#d9c8b8";
+        const ctrlText = twoPlayerMode ? "2P: PAD + KB" : useTouchHud ? "CTRL: TOUCH" : usePadHud ? "CTRL: GAMEPAD" : "CTRL: KEYBOARD";
         ctx.fillText(ctrlText, CANVAS_W - padX - 8, CANVAS_H - 16);
         ctx.restore();
       }
@@ -9707,17 +9971,40 @@
       let secretBossHovered = false;
 
       const DIFF_BTNS = [
-        { idx: 0, x: 200, y: 396, w: 172, h: 42 },
-        { idx: 1, x: 384, y: 396, w: 172, h: 42 },
-        { idx: 2, x: 568, y: 396, w: 192, h: 42 }
+        { idx: 0, x: 200, y: 380, w: 172, h: 38 },
+        { idx: 1, x: 384, y: 380, w: 172, h: 38 },
+        { idx: 2, x: 568, y: 380, w: 192, h: 38 }
       ];
+      const TWO_PLAYER_BTN = { x: 200, y: 426, w: 274, h: 32 };
+      const P2_COLOR_BTN = { x: 486, y: 426, w: 274, h: 32 };
       let hoveredDiffIdx = -1;
+      let hoveredTwoPlayerBtn = false;
+      let hoveredP2ColorBtn = false;
       let padTitleDirLatch = 0;
+
+      function pointInRect(x, y, r) {
+        return x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h;
+      }
+
+      function isOnTwoPlayerBtn(x, y) {
+        return gamepadConnected && pointInRect(x, y, TWO_PLAYER_BTN);
+      }
+
+      function isOnP2ColorBtn(x, y) {
+        return gamepadConnected && twoPlayerMode && pointInRect(x, y, P2_COLOR_BTN);
+      }
+
+      function toggleTwoPlayerMode() {
+        if (!gamepadConnected) return;
+        twoPlayerMode = !twoPlayerMode;
+        if (twoPlayerMode) ensureDistinctP2Chapter();
+        SFX.play("pickup_powerup", 0.6);
+      }
 
       function getDifficultyBtnAt(x, y) {
         for (let i = 0; i < DIFF_BTNS.length; i++) {
           const b = DIFF_BTNS[i];
-          if (x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h) {
+          if (pointInRect(x, y, b)) {
             return b.idx;
           }
         }
@@ -9743,11 +10030,15 @@
           geneSeedHovered = isOnGeneSeed(x, y);
           secretBossHovered = isOnSecretBoss(x, y);
           hoveredDiffIdx = getDifficultyBtnAt(x, y);
-          canvas.style.cursor = (geneSeedHovered || secretBossHovered || hoveredDiffIdx >= 0) ? "pointer" : "default";
+          hoveredTwoPlayerBtn = isOnTwoPlayerBtn(x, y);
+          hoveredP2ColorBtn = isOnP2ColorBtn(x, y);
+          canvas.style.cursor = (geneSeedHovered || secretBossHovered || hoveredDiffIdx >= 0 || hoveredTwoPlayerBtn || hoveredP2ColorBtn) ? "pointer" : "default";
         } else {
           geneSeedHovered = false;
           secretBossHovered = false;
           hoveredDiffIdx = -1;
+          hoveredTwoPlayerBtn = false;
+          hoveredP2ColorBtn = false;
           canvas.style.cursor = "default";
         }
       });
@@ -9756,6 +10047,14 @@
         if (performance.now() - touch.lastTouchTime <= 600) return;
         if (gameState !== STATE.TITLE) return;
         const { x, y } = getCanvasCoords(evt);
+        if (isOnTwoPlayerBtn(x, y)) {
+          toggleTwoPlayerMode();
+          return;
+        }
+        if (isOnP2ColorBtn(x, y)) {
+          cycleP2Chapter();
+          return;
+        }
         const diffHit = getDifficultyBtnAt(x, y);
         if (diffHit >= 0) {
           setDifficulty(diffHit);
@@ -10075,9 +10374,9 @@
 
         // ---- SINGLE ACTIVE-MODE CONTROLS PLAQUE ----
         const plaqueW = 560;
-        const plaqueH = 132;
+        const plaqueH = 126;
         const plaqueX = cx - plaqueW * 0.5;
-        const plaqueY = 252;
+        const plaqueY = 246;
         ctx.fillStyle = ch.plaqueBg;
         drawRoundedRect(ctx, plaqueX, plaqueY, plaqueW, plaqueH, 6);
         ctx.fill();
@@ -10151,7 +10450,7 @@
         for (let i = 0; i < rows.length; i++) {
           const c = rows[i];
           const bx = plaqueX + 48;
-          const by = plaqueY + 41 + i * 22.5;
+          const by = plaqueY + 39 + i * 21.5;
           ctx.fillStyle = ch.keycapFill;
           drawRoundedRect(ctx, bx, by, badgeW, badgeH, 4);
           ctx.fill();
@@ -10286,6 +10585,64 @@
           ctx.restore();
         }
 
+        // ---- 2-PLAYER CO-OP & P2 CHAPTER TOGGLES (shown when controller is connected) ----
+        if (gamepadConnected) {
+          ctx.save();
+          // 2P Co-Op Toggle button
+          const tp = TWO_PLAYER_BTN;
+          if (twoPlayerMode) {
+            ctx.fillStyle = "rgba(93, 255, 122, 0.14)";
+            drawRoundedRect(ctx, tp.x - 3, tp.y - 3, tp.w + 6, tp.h + 6, 8);
+            ctx.fill();
+          }
+          ctx.fillStyle = twoPlayerMode
+            ? "rgba(18, 52, 28, 0.92)"
+            : hoveredTwoPlayerBtn
+              ? "rgba(32, 26, 20, 0.9)"
+              : "rgba(14, 10, 10, 0.82)";
+          drawRoundedRect(ctx, tp.x, tp.y, tp.w, tp.h, 6);
+          ctx.fill();
+          ctx.strokeStyle = twoPlayerMode ? "#5dff7a" : hoveredTwoPlayerBtn ? "#e3b642" : "rgba(160, 130, 70, 0.65)";
+          ctx.lineWidth = twoPlayerMode ? 2.2 : 1.5;
+          ctx.stroke();
+
+          ctx.textAlign = "center";
+          ctx.font = "bold 12px 'Trebuchet MS', Arial, sans-serif";
+          ctx.fillStyle = twoPlayerMode ? "#8cff9f" : hoveredTwoPlayerBtn ? "#fff0cc" : "#d4c3aa";
+          ctx.fillText(
+            twoPlayerMode ? "2P CO-OP: ON  (P1 PAD • P2 KB)" : "2P CO-OP: OFF",
+            tp.x + tp.w * 0.5,
+            tp.y + 20.5
+          );
+
+          // P2 Color / Chapter button (always distinct from P1)
+          if (twoPlayerMode) {
+            const cb = P2_COLOR_BTN;
+            const p2Ch = CHAPTERS[p2ChapterIndex];
+            ctx.fillStyle = hoveredP2ColorBtn ? "rgba(36, 30, 26, 0.94)" : "rgba(16, 12, 12, 0.88)";
+            drawRoundedRect(ctx, cb.x, cb.y, cb.w, cb.h, 6);
+            ctx.fill();
+            ctx.strokeStyle = hoveredP2ColorBtn ? "#ffe066" : p2Ch.armor.pauldronFront || "#e3b642";
+            ctx.lineWidth = hoveredP2ColorBtn ? 2.2 : 1.8;
+            ctx.stroke();
+
+            // Color swatch dot
+            ctx.fillStyle = p2Ch.armor.pauldronFront || "#e3b642";
+            ctx.beginPath();
+            ctx.arc(cb.x + 20, cb.y + cb.h * 0.5, 7, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.strokeStyle = "#fff";
+            ctx.lineWidth = 1.2;
+            ctx.stroke();
+
+            ctx.textAlign = "center";
+            ctx.font = "bold 12px 'Trebuchet MS', Arial, sans-serif";
+            ctx.fillStyle = "#fff4dc";
+            ctx.fillText(`P2: ${p2Ch.word}  (CLICK TO SWITCH)`, cb.x + cb.w * 0.5 + 8, cb.y + 20.5);
+          }
+          ctx.restore();
+        }
+
         // Blinking start prompt
         ctx.textAlign = "center";
         if (Math.floor(titleBlinkTimer * 2.2) % 2 === 0) {
@@ -10296,9 +10653,9 @@
               : "PRESS ENTER OR SPACE TO START";
           ctx.font = "bold 26px Impact, 'Times New Roman', serif";
           ctx.fillStyle = "#000";
-          ctx.fillText(startPrompt, cx + 2, 474);
+          ctx.fillText(startPrompt, cx + 2, 488);
           ctx.fillStyle = "#ffdd55";
-          ctx.fillText(startPrompt, cx, 472);
+          ctx.fillText(startPrompt, cx, 486);
         }
 
         // Subtle SFX mute indicator tucked cleanly inside the bottom-left border
@@ -10306,14 +10663,20 @@
         ctx.textAlign = "left";
         ctx.font = "bold 12px 'Trebuchet MS', Arial, sans-serif";
         ctx.fillStyle = SFX.muted ? "#ff7777" : "#d9c8b8";
-        ctx.fillText(SFX.muted ? "[M] SFX: OFF" : "[M] SFX: ON", 46, CANVAS_H - 42);
+        ctx.fillText(SFX.muted ? "[M] SFX: OFF" : "[M] SFX: ON", 46, CANVAS_H - 22);
         // Active input indicator tucked inside the bottom-right border (shifted left of secret boss button)
         ctx.textAlign = "right";
         ctx.fillStyle = isTouch ? "#7ef4ff" : isPad ? "#5dff7a" : "#d9c8b8";
         ctx.fillText(
-          isTouch ? "INPUT: TOUCH" : isPad ? "INPUT: CONTROLLER" : "INPUT: KEYBOARD",
+          twoPlayerMode && gamepadConnected
+            ? "2P: PAD + KEYBOARD"
+            : isTouch
+              ? "INPUT: TOUCH"
+              : isPad
+                ? "INPUT: CONTROLLER"
+                : "INPUT: KEYBOARD",
           CANVAS_W - 62,
-          CANVAS_H - 42
+          CANVAS_H - 22
         );
         ctx.restore();
 
@@ -10929,15 +11292,20 @@
             startLevel(currentLevel + 1);
             gameState = STATE.PLAYING;
             if (earnedShield) {
-              player.shieldTimer = getShieldDuration();
+              for (const ap of getActivePlayers()) {
+                ap.shieldTimer = getShieldDuration();
+                spawnFloatingText(ap.x + ap.w * 0.5, ap.y - 18, "SHIELD!", "#4de8ff");
+              }
               SFX.play("pickup_powerup");
-              spawnFloatingText(player.x + player.w * 0.5, player.y - 18, "SHIELD!", "#4de8ff");
             }
           }
           return;
         }
 
         if (gameState === STATE.DEFEAT) {
+          for (const ap of getActivePlayers()) {
+            if (ap && ap.dead) updatePlayer(dt, ap);
+          }
           updateGibs(dt);
           updateParticles(dt);
           if (updateMathChallenge(dt)) {
@@ -10973,8 +11341,10 @@
         }
         updateSpawner(dt);
         updateTrapdoors(dt);
-        updatePlayer(dt);
-        updateGrapple(dt);
+        for (const ap of getActivePlayers()) {
+          updatePlayer(dt, ap);
+          updateGrappleFor(ap, dt);
+        }
         updateOrks(dt);
         updateBoss(dt);
         updateBossOrbs(dt);
@@ -10984,7 +11354,11 @@
         updateItems(dt);
         updateGibs(dt);
         updateParticles(dt);
-        camera.update(player.x + player.w * 0.5, dt);
+        const camLiving = getLivingPlayers();
+        const camTargetX = camLiving.length > 0
+          ? camLiving.reduce((sum, lp) => sum + lp.x + lp.w * 0.5, 0) / camLiving.length
+          : player.x + player.w * 0.5;
+        camera.update(camTargetX, dt);
 
         if (
           !bossSpawned &&
@@ -11107,10 +11481,11 @@
           ctx.restore();
         };
 
-        const drawGrapple = () => {
-          if (!grapple) return;
-          const ox = player.x + (grapple.dir === 1 ? player.w : 0);
-          const oy = player.y + 28;
+        const drawGrapple = (p) => {
+          const g = getPlayerGrapple(p);
+          if (!g || !p) return;
+          const ox = p.x + (g.dir === 1 ? p.w : 0);
+          const oy = p.y + 28;
           ctx.save();
           // Taut steel chain cable
           ctx.strokeStyle = "#2b3036";
@@ -11118,19 +11493,19 @@
           ctx.lineCap = "round";
           ctx.beginPath();
           ctx.moveTo(ox, oy);
-          ctx.lineTo(grapple.x, grapple.y);
+          ctx.lineTo(g.x, g.y);
           ctx.stroke();
           ctx.strokeStyle = "#aeb6be";
           ctx.lineWidth = 2;
           ctx.setLineDash([7, 5]);
           ctx.beginPath();
           ctx.moveTo(ox, oy);
-          ctx.lineTo(grapple.x, grapple.y);
+          ctx.lineTo(g.x, g.y);
           ctx.stroke();
           ctx.setLineDash([]);
 
           // Crackling blue electricity surging along chain while reeling
-          if (grapple.phase === "reel") {
+          if (g.phase === "reel") {
             const t = performance.now() / 40;
             const segs = 7;
             ctx.strokeStyle = "#4de8ff";
@@ -11140,9 +11515,9 @@
             for (let s = 1; s < segs; s++) {
               const f = s / segs;
               const j = Math.sin(t + s * 2.5) * 6;
-              ctx.lineTo(ox + (grapple.x - ox) * f, oy + (grapple.y - oy) * f + j);
+              ctx.lineTo(ox + (g.x - ox) * f, oy + (g.y - oy) * f + j);
             }
-            ctx.lineTo(grapple.x, grapple.y);
+            ctx.lineTo(g.x, g.y);
             ctx.stroke();
             ctx.strokeStyle = "#ffffff";
             ctx.lineWidth = 1.5;
@@ -11150,8 +11525,8 @@
           }
 
           // 3-prong barbed grappling claw tip
-          ctx.translate(grapple.x, grapple.y);
-          ctx.scale(grapple.dir, 1);
+          ctx.translate(g.x, g.y);
+          ctx.scale(g.dir, 1);
           ctx.fillStyle = "#cfd8e0";
           ctx.strokeStyle = "#181c20";
           ctx.lineWidth = 1.4;
@@ -11212,8 +11587,16 @@
             drawBurnFlames(boss.x + 24, boss.y + boss.h * 0.3, boss.w - 48, boss.h * 0.62);
           }
         }
-        drawPlayer(ctx, player);
-        drawGrapple();
+        // Render fallen corpses behind living players
+        for (const ap of getActivePlayers()) {
+          if (ap && ap.dead) drawPlayer(ctx, ap);
+        }
+        for (const ap of getActivePlayers()) {
+          if (ap && !ap.dead) drawPlayer(ctx, ap);
+        }
+        for (const ap of getActivePlayers()) {
+          drawGrapple(ap);
+        }
         drawBossOrbs();
         drawBossMissiles();
         drawBullets();
