@@ -531,6 +531,7 @@
 
       window.addEventListener("keydown", (e) => {
         if (GAME_KEYS.has(e.code)) e.preventDefault();
+        p2TouchActive = false;
         const inTwoPlayerPlay = twoPlayerMode && typeof gameState !== "undefined" && gameState === STATE.PLAYING;
         if (!inTwoPlayerPlay && activeInputMode !== "keyboard") {
           activeInputMode = "keyboard";
@@ -919,8 +920,10 @@
         e.preventDefault();
         const now = performance.now();
         touch.lastTouchTime = now;
+        p2TouchActive = true;
+        const inTwoPlayerPlay = twoPlayerMode && typeof gameState !== "undefined" && gameState === STATE.PLAYING;
         const wasTouchBefore = activeInputMode === "touch";
-        if (!wasTouchBefore) {
+        if (!inTwoPlayerPlay && !wasTouchBefore) {
           activeInputMode = "touch";
           input.clear();
           if (typeof gameState !== "undefined" && gameState === STATE.TITLE) {
@@ -1266,6 +1269,7 @@
       };
 
       let twoPlayerMode = false;
+      let p2TouchActive = false;
       let p2ChapterIndex = 1;
       let player = null;
       let player2 = null;
@@ -3524,9 +3528,9 @@
           }
         }
 
-        // In 2P mode: P1 (slot 0) = controller, P2 (slot 1) = keyboard
+        // In 2P mode: P1 (slot 0) = controller, P2 (slot 1) = touch screen (if active) or keyboard
         const usePad = twoPlayerMode ? p.slot === 0 : activeInputMode === "gamepad";
-        const useTouch = twoPlayerMode ? false : activeInputMode === "touch";
+        const useTouch = twoPlayerMode ? (p.slot === 1 && p2TouchActive) : activeInputMode === "touch";
 
         if (p.dashTimer > 0) {
           // Active Dash: invulnerable, dashes past enemies and dodges bullets; attacking mid-dash sweeps the full dash path
@@ -9524,7 +9528,7 @@
             ctx.textAlign = "right";
             ctx.font = "bold 10px 'Trebuchet MS', Arial, sans-serif";
             ctx.fillStyle = p.slot === 0 ? "#7ef4ff" : "#ffe066";
-            ctx.fillText(p.slot === 0 ? "PAD" : "KB", px + hpW - 7, py + 14.5);
+            ctx.fillText(p.slot === 0 ? "PAD" : (useTouchHud ? "TOUCH" : "KB"), px + hpW - 7, py + 14.5);
           }
 
           if (p.dead) return;
@@ -9625,7 +9629,7 @@
 
         if (twoPlayerMode && player2) {
           drawPlayerPanel(player, padX, padY, "P1 ", true, false);
-          drawPlayerPanel(player2, CANVAS_W - padX - 220, padY, "P2 ", false, false);
+          drawPlayerPanel(player2, CANVAS_W - padX - 220, padY, "P2 ", false, p2TouchActive);
         } else {
           drawPlayerPanel(player, padX, padY, "", activeInputMode === "gamepad", activeInputMode === "touch");
         }
@@ -9754,16 +9758,25 @@
         ctx.textAlign = "right";
         ctx.font = "bold 12px 'Trebuchet MS', Arial, sans-serif";
         ctx.fillStyle = "rgba(0, 0, 0, 0.55)";
-        const ctrlW = 128;
+        const ctrlW = twoPlayerMode && p2TouchActive ? 148 : 128;
         ctx.fillRect(CANVAS_W - padX - ctrlW, CANVAS_H - 30, ctrlW, 20);
         ctx.fillStyle = twoPlayerMode ? "#5dff7a" : useTouchHud ? "#7ef4ff" : usePadHud ? "#5dff7a" : "#d9c8b8";
-        const ctrlText = twoPlayerMode ? "2P: PAD + KB" : useTouchHud ? "CTRL: TOUCH" : usePadHud ? "CTRL: GAMEPAD" : "CTRL: KEYBOARD";
+        const ctrlText = twoPlayerMode
+          ? (p2TouchActive ? "2P: PAD + TOUCH" : "2P: PAD + KB")
+          : useTouchHud
+            ? "CTRL: TOUCH"
+            : usePadHud
+              ? "CTRL: GAMEPAD"
+              : "CTRL: KEYBOARD";
         ctx.fillText(ctrlText, CANVAS_W - padX - 8, CANVAS_H - 16);
         ctx.restore();
       }
 
       function drawTouchOverlay() {
-        const sp = CHAPTERS[chapterIndex].special;
+        const tp = (twoPlayerMode && player2) ? player2 : player;
+        if (!tp || tp.dead) return;
+        const tpChIdx = tp.chapterIdx !== undefined ? tp.chapterIdx : chapterIndex;
+        const sp = CHAPTERS[tpChIdx].special;
         const leftHeld = touch.isHeld("left");
         const rightHeld = touch.isHeld("right");
 
@@ -9879,7 +9892,7 @@
         drawTouchBtn(
           TOUCH_SUPER_BTN,
           sp.titleLabel.toUpperCase(),
-          player.infernoCooldown,
+          tp.infernoCooldown,
           INFERNO_COOLDOWN,
           sp.hudReady,
           sp.hudCharge,
@@ -9890,8 +9903,8 @@
         // Grapple hook touch button (half width of Super button) with hook icon
         (() => {
           const btn = TOUCH_GRAPPLE_BTN;
-          const disabled = player.tankTimer > 0;
-          const remaining = player.grappleCooldown;
+          const disabled = tp.tankTimer > 0;
+          const remaining = tp.grappleCooldown;
           const ready = !disabled && remaining <= 0;
           const pressed = touch.isHeld("grappleBtn");
           const progress = disabled ? 0 : ready ? 1 : Math.max(0, Math.min(1, 1 - remaining / GRAPPLE_COOLDOWN));
@@ -10755,7 +10768,9 @@
           ctx.font = "bold 12px 'Trebuchet MS', Arial, sans-serif";
           ctx.fillStyle = twoPlayerMode ? "#8cff9f" : hoveredTwoPlayerBtn ? "#fff0cc" : "#d4c3aa";
           ctx.fillText(
-            twoPlayerMode ? "2P CO-OP: ON  (P1 PAD • P2 KB)" : "2P CO-OP: OFF",
+            twoPlayerMode
+              ? (p2TouchActive ? "2P CO-OP: ON (P1 PAD • P2 TOUCH)" : "2P CO-OP: ON  (P1 PAD • P2 KB)")
+              : "2P CO-OP: OFF",
             tp.x + tp.w * 0.5,
             tp.y + 20.5
           );
@@ -10814,7 +10829,7 @@
         ctx.fillStyle = isTouch ? "#7ef4ff" : isPad ? "#5dff7a" : "#d9c8b8";
         ctx.fillText(
           twoPlayerMode && gamepadConnected
-            ? "2P: PAD + KEYBOARD"
+            ? (p2TouchActive ? "2P: PAD + TOUCH" : "2P: PAD + KEYBOARD")
             : isTouch
               ? "INPUT: TOUCH"
               : isPad
@@ -11416,11 +11431,11 @@
 
           const kbStart = activeInputMode === "keyboard" && input.wasPressed("Enter", "NumpadEnter", "Space");
           const padStart =
-            activeInputMode === "gamepad" &&
-            (gamepad.wasPressed("start") ||
-              (!gamepad.justActivatedThisFrame &&
-                gamepadConnectGrace <= 0 &&
-                (gamepad.wasPressed("dash") || gamepad.wasPressed("attack") || gamepad.wasPressed("special"))));
+            (gamepadConnected && gamepad.wasPressed("start")) ||
+            (activeInputMode === "gamepad" &&
+              !gamepad.justActivatedThisFrame &&
+              gamepadConnectGrace <= 0 &&
+              (gamepad.wasPressed("dash") || gamepad.wasPressed("attack") || gamepad.wasPressed("special")));
           const touchStart = activeInputMode === "touch" && touch.wasPressed("tapStart");
           if (kbStart || padStart || touchStart) {
             geneSeedHovered = false;
@@ -11765,7 +11780,7 @@
 
         drawHUD();
 
-        if (activeInputMode === "touch" && gameState === STATE.PLAYING) {
+        if ((activeInputMode === "touch" || (twoPlayerMode && p2TouchActive)) && gameState === STATE.PLAYING) {
           drawTouchOverlay();
         }
 
