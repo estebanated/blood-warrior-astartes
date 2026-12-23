@@ -95,7 +95,8 @@
       const INFERNO_DAMAGE = 3;
       const INFERNO_KNOCKBACK = 560;
       const INFERNO_POP_VY = -320;
-      const INFERNO_COOLDOWN = 6.0;
+      const INFERNO_COOLDOWN = 9.0; // +50% cooldown; kills restore 2% of the bar
+      const INFERNO_KILL_CHARGE = 0.02;
       const INFERNO_SHAKE = 0.3;
       const SPIN_ANIM_DURATION = 0.54;
 
@@ -311,7 +312,8 @@
           shieldDurationDelta: 0,     // seconds added to SHIELD_DURATION (7s)
           bigOrkBulletDmg: 1,         // Big Ork shoota projectile damage
           berserkerDmg: 1,            // Red Berserker melee damage per hit
-          bossStompMult: 2.0          // Tau Commander stomp damage multiplier (4 dmg)
+          bossStompMult: 2.0,         // Tau Commander stomp damage multiplier (4 dmg)
+          itemDropRateMult: 1.0       // item drop rate multiplier (normal)
         },
         {
           id: "commander",
@@ -328,7 +330,8 @@
           shieldDurationDelta: -2,    // shield lasts 2s less (5s)
           bigOrkBulletDmg: 1,         // Big Ork shoota projectile damage (1 on Hard)
           berserkerDmg: 1,            // Red Berserker melee damage per hit (1 on Hard)
-          bossStompMult: 2.0          // Tau Commander stomp damage multiplier (4 dmg)
+          bossStompMult: 2.0,         // Tau Commander stomp damage multiplier (4 dmg)
+          itemDropRateMult: 0.9       // -10% item drops on Hard
         },
         {
           id: "chapter_master",
@@ -345,7 +348,8 @@
           shieldDurationDelta: -4,    // shield lasts 4s less (3s)
           bigOrkBulletDmg: 2,         // Big Ork shoota projectile damage (2 on Very Hard)
           berserkerDmg: 2,            // Red Berserker melee damage per hit (2 on Very Hard)
-          bossStompMult: 3.0          // Tau Commander stomp damage multiplier (6 dmg)
+          bossStompMult: 3.0,         // Tau Commander stomp damage multiplier (6 dmg)
+          itemDropRateMult: 0.8       // -20% item drops on Expert
         }
       ];
       let difficultyIndex = 0; // Default: Veteran (Normal)
@@ -2024,7 +2028,7 @@
         meltaBlasts = [];
         flameGouts = [];
         items = [];
-        itemSpawnTimer = ITEM_SPAWN_FIRST;
+        itemSpawnTimer = ITEM_SPAWN_FIRST / getDifficulty().itemDropRateMult;
         gibs = [];
         particles = [];
         shockwaves = [];
@@ -2309,10 +2313,15 @@
           if (!o.countedDead) {
             o.countedDead = true;
             spawner.killed++;
+            for (const lp of getLivingPlayers()) {
+              if (lp.infernoCooldown > 0) {
+                lp.infernoCooldown = Math.max(0, lp.infernoCooldown - INFERNO_COOLDOWN * INFERNO_KILL_CHARGE);
+              }
+            }
           }
-          // Chance to drop a pickup item
+          // Chance to drop a pickup item (scaled by difficulty)
           if (items.length < MAX_GROUND_ITEMS) {
-            const dropChance = o.tank ? 0.45 : o.big ? 0.3 : 0.08;
+            const dropChance = (o.tank ? 0.45 : o.big ? 0.3 : 0.08) * getDifficulty().itemDropRateMult;
             if (Math.random() < dropChance) {
               const dropKind = pickRandomItemKind();
               const dropSize = dropKind === "bigMedkit" ? BIG_MEDKIT_SIZE : ITEM_SIZE;
@@ -5232,7 +5241,7 @@
         // Timed supply drop
         itemSpawnTimer -= dt;
         if (itemSpawnTimer <= 0) {
-          itemSpawnTimer = ITEM_SPAWN_MIN + Math.random() * (ITEM_SPAWN_MAX - ITEM_SPAWN_MIN);
+          itemSpawnTimer = (ITEM_SPAWN_MIN + Math.random() * (ITEM_SPAWN_MAX - ITEM_SPAWN_MIN)) / getDifficulty().itemDropRateMult;
           if (items.length < MAX_GROUND_ITEMS) {
             const minX = Math.max(60, camera.x + 70);
             const maxX = Math.min(WORLD_WIDTH - 90, camera.x + CANVAS_W - 100);
