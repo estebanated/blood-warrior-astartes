@@ -333,7 +333,7 @@
         {
           id: "chapter_master",
           label: "CHAPTER MASTER",
-          tier: "VERY HARD",
+          tier: "EXPERT",
           enemyCountMult: 1.38,       // +38% enemies per level (slightly reduced, still > Hard's 1.25)
           spawnRateMult: 1.32,        // +32% faster spawns (slightly reduced, still > Hard's 1.2)
           bossHpMult: 250 / 150,      // final boss max HP (250)
@@ -4158,9 +4158,12 @@
           g.y = oy;
           g.dist += GRAPPLE_SPEED * dt;
 
-          // Check hit against Tau Commander boss (impervious deflection sparks)
+          // Check hit against Tau Commander boss (deflection sparks + 1 shock damage)
           if (boss && !boss.dying && rectsOverlap(g.x - 10, g.y - 14, 20, 28, boss.x, boss.y, boss.w, boss.h)) {
             spawnDeflectSparks(g.x, g.y, -g.dir);
+            damageBoss(GRAPPLE_DAMAGE, g.x, g.y, "shock");
+            spawnShockBurst(g.x, g.y, 10);
+            spawnFloatingText(g.x, g.y - 18, "ZAP!", "#7ef4ff");
             g.phase = "retract";
             return;
           }
@@ -4170,8 +4173,11 @@
             if (o.dying || o.grappled || o.grappleThrown || o.grappleSliding) continue;
             if (rectsOverlap(g.x - 10, g.y - 14, 20, 28, o.x, o.y, o.w, o.h)) {
               if (o.big || o.tank) {
-                // Impervious heavy enemy: deflection sparks & retract
+                // Impervious heavy enemy: deflection sparks, 1 shock damage & retract
                 spawnDeflectSparks(g.x, g.y, -g.dir);
+                damageOrk(o, GRAPPLE_DAMAGE, 0, 0, "shock");
+                spawnShockBurst(g.x, g.y, 10);
+                spawnFloatingText(o.x + o.w * 0.5, o.y - 16, "ZAP!", "#7ef4ff");
                 g.phase = "retract";
               } else {
                 // Regular-sized enemy (normal Ork, Gretchin, Red Berserker): shock, damage, and fling immediately in a parabolic arc!
@@ -5288,9 +5294,11 @@
             }
           }
 
-          // Pickup check (any living player)
+          // Pickup check (any living player; skip medkits if player is already at full HP)
+          const isMedkit = item.kind === "medkit" || item.kind === "bigMedkit";
           let picker = null;
           for (const lp of getLivingPlayers()) {
+            if (isMedkit && lp.hp >= lp.maxHp) continue;
             if (rectsOverlap(item.x - 4, item.y - 4, item.w + 8, item.h + 8, lp.x, lp.y, lp.w, lp.h)) {
               picker = lp;
               break;
