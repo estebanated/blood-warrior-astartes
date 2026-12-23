@@ -99,15 +99,17 @@
       const INFERNO_SHAKE = 0.3;
       const SPIN_ANIM_DURATION = 0.54;
 
-      // Grappling Hook ('/' key or touch hook button) — pulls regular enemy, shocks for 1 dmg, throws behind into others
-      const GRAPPLE_COOLDOWN = 4.0;
+      // Grappling Hook ('/' key, controller LB, or touch hook button) — shocks regular enemy, flings in parabolic arc, slides & shocks others
+      const GRAPPLE_COOLDOWN = 8.0;
       const GRAPPLE_RANGE = 320;
       const GRAPPLE_SPEED = 1150;
       const GRAPPLE_REEL_SPEED = 980;
       const GRAPPLE_DAMAGE = 1;
       const GRAPPLE_SHOCK_TIME = 0.9;
-      const GRAPPLE_THROW_VX = 660;
-      const GRAPPLE_THROW_VY = -210;
+      const GRAPPLE_THROW_VX = 420;
+      const GRAPPLE_THROW_VY = -560;
+      const GRAPPLE_SLIDE_DURATION = 0.45;
+      const GRAPPLE_SLIDE_VX = 300;
 
       // Ork tuning
       const ORK_BASE_W = 46;
@@ -585,9 +587,9 @@
         TAKEOVER_DEADZONE: 0.35,
         TRIGGER_THRESHOLD: 0.35,
         prevButtons: [],
-        prevActions: { left: false, right: false, attack: false, dash: false, special: false, start: false },
-        held: { left: false, right: false, attack: false, dash: false, special: false, start: false },
-        justPressed: { left: false, right: false, attack: false, dash: false, special: false, start: false, any: false },
+        prevActions: { left: false, right: false, attack: false, grapple: false, dash: false, special: false, start: false },
+        held: { left: false, right: false, attack: false, grapple: false, dash: false, special: false, start: false },
+        justPressed: { left: false, right: false, attack: false, grapple: false, dash: false, special: false, start: false, any: false },
         justActivatedThisFrame: false,
         btn(gp, i) {
           return !!(gp.buttons && gp.buttons[i] && (gp.buttons[i].pressed || gp.buttons[i].value > this.TRIGGER_THRESHOLD));
@@ -691,7 +693,8 @@
           const next = {
             left: this.btn(gp, 14) || ax0 < -this.STICK_DEADZONE || ax2 < -this.STICK_DEADZONE,
             right: this.btn(gp, 15) || ax0 > this.STICK_DEADZONE || ax2 > this.STICK_DEADZONE,
-            attack: this.btn(gp, 4) || this.btn(gp, 5) || this.btn(gp, 6) || this.btn(gp, 7),
+            attack: this.btn(gp, 5) || this.btn(gp, 6) || this.btn(gp, 7),
+            grapple: this.btn(gp, 4),
             dash: this.btn(gp, 0) || this.btn(gp, 1),
             special: this.btn(gp, 2) || this.btn(gp, 3),
             start: this.btn(gp, 9)
@@ -1219,6 +1222,8 @@
       let levelBannerTimer = 0;
       const LEVEL_CLEAR_PAUSE = 1.2;
       let levelClearTimer = 0;
+      const DEFEAT_DELAY = 2.0;
+      let defeatDelayTimer = 0;
       let titleBlinkTimer = 0;
 
       // Math intermission state
@@ -1492,6 +1497,8 @@
           shockTimer: 0,
           grappled: false,
           grappleThrown: false,
+          grappleSliding: false,
+          grappleSlideTimer: 0,
           grappleHitIds: null,
           grappleLethal: false,
           deathTimer: 0,
@@ -1723,14 +1730,15 @@
         }
       }
 
-      function spawnSpinningAttackEffects(cx, cy) {
+      function spawnSpinningAttackEffects(cx, cy, owner = player) {
         const spinRadius = CHAPTER_STATS[1].specialRadius;
-        // Tracked whirlwind slash dome that follows the player while spinning
+        // Tracked whirlwind slash dome that follows the casting player while spinning
         specialEffects.push({
           kind: "whirlwind",
           x: cx,
           y: cy,
           followPlayer: true,
+          owner,
           life: 0.58,
           maxLife: 0.58,
           radius: spinRadius
@@ -2025,6 +2033,7 @@
         nextOrkId = 1;
         levelBannerTimer = 1.5;
         levelClearTimer = 0;
+        defeatDelayTimer = 0;
         boss = null;
         bossOrbs = [];
         bossMissiles = [];
@@ -2559,9 +2568,9 @@
           const fallenLabel = twoPlayerMode ? (p.slot === 1 ? "P2 FALLEN!" : "P1 FALLEN!") : "FALLEN!";
           spawnFloatingText(pCenterX, p.y - 22, fallenLabel, "#ff5544");
           if (getLivingPlayers().length === 0) {
-            SFX.play("defeat");
-            resetMathChallenge();
-            gameState = STATE.DEFEAT;
+            if (defeatDelayTimer <= 0) {
+              defeatDelayTimer = DEFEAT_DELAY;
+            }
           }
         }
       }
@@ -2679,6 +2688,7 @@
         secretBossHovered = false;
         canvas.style.cursor = "default";
         startLevel(LEVELS.length - 1);
+        defeatDelayTimer = 0;
         orks = [];
         trapdoors = [];
         bullets = [];
@@ -3622,7 +3632,7 @@
           if (sp.id === "spin") {
             p.spinTimer = SPIN_ANIM_DURATION;
             p.meleeTimer = 0;
-            spawnSpinningAttackEffects(pcx, pcy);
+            spawnSpinningAttackEffects(pcx, pcy, p);
             SFX.play("chainsword", 0.95);
             SFX.play("dash", 0.9);
             camera.addShake(0.32, 9);
@@ -3684,12 +3694,12 @@
           }
         }
 
-        // Trigger Grappling Hook ('/' key or touch hook button)
+        // Trigger Grappling Hook ('/' key, controller LB, or touch hook button)
         if (
           p.tankTimer <= 0 &&
           !getPlayerGrapple(p) &&
           p.grappleCooldown <= 0 &&
-          (useTouch ? touch.wasPressed("grapple") : !usePad && input.wasPressed("Slash"))
+          (useTouch ? touch.wasPressed("grapple") : usePad ? gamepad.wasPressed("grapple") : input.wasPressed("Slash"))
         ) {
           p.grappleCooldown = GRAPPLE_COOLDOWN;
           setPlayerGrapple(p, {
@@ -4109,31 +4119,74 @@
           }
         };
 
+        const spawnDeflectSparks = (sx, sy, dir) => {
+          spawnHitSparks(sx, sy, dir, 14, true);
+          const deflectColors = ["#fff6c2", "#ffd24d", "#ff9436", "#ffffff"];
+          for (let k = 0; k < 10; k++) {
+            const ang = (dir >= 0 ? 0 : Math.PI) + (Math.random() - 0.5) * 1.9;
+            const spd = 120 + Math.random() * 240;
+            spawnParticle({
+              x: sx,
+              y: sy,
+              vx: Math.cos(ang) * spd,
+              vy: Math.sin(ang) * spd - 45,
+              life: 0.2 + Math.random() * 0.16,
+              size: 3 + Math.random() * 2.5,
+              endSize: 0.5,
+              color: deflectColors[k % deflectColors.length],
+              gravity: 240,
+              drag: 0.92,
+              alpha: 0.98
+            });
+          }
+          shockwaves.push({
+            x: sx,
+            y: sy,
+            radius: 5,
+            maxRadius: 34,
+            life: 0.18,
+            maxLife: 0.18,
+            outerRgb: "255, 215, 90",
+            innerRgb: "255, 255, 255"
+          });
+          SFX.play("hit", 0.75);
+          camera.addShake(0.08, 3);
+        };
+
         if (g.phase === "extend") {
           g.x += g.dir * GRAPPLE_SPEED * dt;
           g.y = oy;
           g.dist += GRAPPLE_SPEED * dt;
 
+          // Check hit against Tau Commander boss (impervious deflection sparks)
+          if (boss && !boss.dying && rectsOverlap(g.x - 10, g.y - 14, 20, 28, boss.x, boss.y, boss.w, boss.h)) {
+            spawnDeflectSparks(g.x, g.y, -g.dir);
+            g.phase = "retract";
+            return;
+          }
+
           // Check hit against living enemies
           for (const o of orks) {
-            if (o.dying || o.grappled || o.grappleThrown) continue;
+            if (o.dying || o.grappled || o.grappleThrown || o.grappleSliding) continue;
             if (rectsOverlap(g.x - 10, g.y - 14, 20, 28, o.x, o.y, o.w, o.h)) {
               if (o.big || o.tank) {
-                // Too heavy to reel: metallic clank sparks & retract
-                spawnHitSparks(g.x, g.y, -g.dir, 8, false);
-                SFX.play("hit", 0.65);
+                // Impervious heavy enemy: deflection sparks & retract
+                spawnDeflectSparks(g.x, g.y, -g.dir);
                 g.phase = "retract";
               } else {
-                // Regular-sized enemy (normal Ork, Gretchin, Red Berserker): shock, damage, pull & throw back!
-                g.target = o;
-                g.phase = "reel";
-                o.grappled = true;
-                o.shockTimer = GRAPPLE_SHOCK_TIME;
-                o.stunTimer = GRAPPLE_SHOCK_TIME;
+                // Regular-sized enemy (normal Ork, Gretchin, Red Berserker): shock, damage, and fling immediately in a parabolic arc!
+                o.grappled = false;
+                o.grappleThrown = true;
+                o.grappleSliding = false;
+                o.grappleSlideTimer = 0;
+                o.grappleHitIds = new Set();
+                o.vx = -g.dir * GRAPPLE_THROW_VX;
+                o.vy = GRAPPLE_THROW_VY;
+                o.onGround = false;
+                o.shockTimer = Math.max(GRAPPLE_SHOCK_TIME, 1.3);
+                o.stunTimer = Math.max(GRAPPLE_SHOCK_TIME, 1.3);
                 o.windupTimer = 0;
                 o.aimTimer = 0;
-                o.vx = 0;
-                o.vy = 0;
                 o.hp -= GRAPPLE_DAMAGE;
                 o.hitFlash = 0.14;
                 if (o.hp <= 0) {
@@ -4142,20 +4195,23 @@
                 }
                 const ocx = o.x + o.w * 0.5;
                 const ocy = o.y + o.h * 0.5;
-                spawnShockBurst(ocx, ocy, 14);
+                spawnShockBurst(ocx, ocy, 16);
                 shockwaves.push({
                   x: ocx,
                   y: ocy,
                   radius: 6,
-                  maxRadius: 42,
-                  life: 0.22,
-                  maxLife: 0.22,
+                  maxRadius: 46,
+                  life: 0.24,
+                  maxLife: 0.24,
                   outerRgb: "80, 228, 255",
                   innerRgb: "255, 255, 255"
                 });
                 SFX.play("parry", 0.85);
-                camera.addShake(0.1, 4);
+                SFX.play("dash", 0.85);
+                camera.addShake(0.12, 4.5);
                 spawnFloatingText(ocx, o.y - 16, "ZAP!", "#7ef4ff");
+                g.target = null;
+                g.phase = "retract";
               }
               return;
             }
@@ -4164,41 +4220,6 @@
           if (g.dist >= GRAPPLE_RANGE || g.x < 10 || g.x > WORLD_WIDTH - 10) {
             g.phase = "retract";
           }
-        } else if (g.phase === "reel") {
-          const o = g.target;
-          if (!o || o.dying) {
-            g.target = null;
-            g.phase = "retract";
-            return;
-          }
-          const tx = p.x + p.w * 0.5 - o.w * 0.5;
-          const ty = p.y + p.h * 0.5 - o.h * 0.5;
-          const dx = tx - o.x;
-          const dy = ty - o.y;
-          const d = Math.hypot(dx, dy);
-          o.shockTimer = Math.max(o.shockTimer, 0.35);
-          o.stunTimer = Math.max(o.stunTimer, GRAPPLE_SHOCK_TIME);
-
-          if (d <= 28) {
-            // Pull complete: throw enemy backward behind the player!
-            o.grappled = false;
-            o.grappleThrown = true;
-            o.grappleHitIds = new Set();
-            o.vx = -g.dir * GRAPPLE_THROW_VX;
-            o.vy = GRAPPLE_THROW_VY;
-            o.onGround = false;
-            o.stunTimer = GRAPPLE_SHOCK_TIME;
-            o.shockTimer = GRAPPLE_SHOCK_TIME;
-            SFX.play("dash", 0.9);
-            camera.addShake(0.12, 4.5);
-            setPlayerGrapple(p, null);
-            return;
-          }
-          const step = Math.min(d, GRAPPLE_REEL_SPEED * dt);
-          o.x += (dx / d) * step;
-          o.y += (dy / d) * step;
-          g.x = o.x + o.w * 0.5;
-          g.y = o.y + o.h * 0.5;
         } else if (g.phase === "retract") {
           const dx = ox - g.x;
           const dy = oy - g.y;
@@ -4245,30 +4266,40 @@
             }
           }
 
+          // Never let a dying enemy stay stuck in grappled/thrown/sliding state
+          if (o.dying) {
+            o.grappled = false;
+            o.grappleThrown = false;
+            o.grappleSliding = false;
+          }
+
           // Grappled enemies are controlled directly by updateGrapple
           if (o.grappled) {
             continue;
           }
 
-          // Thrown enemies fly behind the player, shocking & stun-locking anyone they hit
-          if (o.grappleThrown) {
-            o.vy += GRAVITY * dt;
-            o.x += o.vx * dt;
-            o.y += o.vy * dt;
+          // Safety net: an enemy that hits 0 HP from grapple can never stay frozen/alive
+          if (!o.dying && !o.grappleThrown && !o.grappleSliding && (o.grappleLethal || o.hp <= 0)) {
+            o.grappleLethal = false;
+            o.hp = 1;
+            damageOrk(o, 1, 0, 0, "shock");
+            continue;
+          }
 
+          const checkThrownShockHits = () => {
             for (const other of orks) {
               if (other === o || other.dying || other.grappled) continue;
               if (o.grappleHitIds && o.grappleHitIds.has(other.id)) continue;
               if (rectsOverlap(o.x, o.y, o.w, o.h, other.x, other.y, other.w, other.h)) {
                 if (!o.grappleHitIds) o.grappleHitIds = new Set();
                 o.grappleHitIds.add(other.id);
-                damageOrk(other, GRAPPLE_DAMAGE, Math.sign(o.vx) * 260, -120, "shock");
+                damageOrk(other, GRAPPLE_DAMAGE, Math.sign(o.vx || 1) * 260, -120, "shock");
                 other.shockTimer = GRAPPLE_SHOCK_TIME;
                 other.stunTimer = Math.max(other.stunTimer, GRAPPLE_SHOCK_TIME);
                 other.windupTimer = 0;
                 other.aimTimer = 0;
-                o.shockTimer = GRAPPLE_SHOCK_TIME;
-                o.stunTimer = GRAPPLE_SHOCK_TIME;
+                o.shockTimer = Math.max(o.shockTimer, GRAPPLE_SHOCK_TIME);
+                o.stunTimer = Math.max(o.stunTimer, GRAPPLE_SHOCK_TIME);
                 const ix = other.x + other.w * 0.5;
                 const iy = other.y + other.h * 0.5;
                 shockwaves.push({
@@ -4286,24 +4317,84 @@
                 spawnFloatingText(ix, other.y - 16, "SHOCK!", "#7ef4ff");
               }
             }
+          };
+
+          // Thrown enemies fly in a parabolic arc from where they stood, shocking & stun-locking anyone they hit
+          if (o.grappleThrown) {
+            o.shockTimer = Math.max(o.shockTimer, 0.25);
+            o.vy += GRAVITY * dt;
+            o.x += o.vx * dt;
+            o.y += o.vy * dt;
+
+            checkThrownShockHits();
 
             if (o.x < 0) {
               o.x = 0;
-              o.vx = Math.abs(o.vx) * 0.25;
+              o.vx = Math.abs(o.vx) * 0.35;
             } else if (o.x + o.w > WORLD_WIDTH) {
               o.x = WORLD_WIDTH - o.w;
-              o.vx = -Math.abs(o.vx) * 0.25;
+              o.vx = -Math.abs(o.vx) * 0.35;
             }
             if (o.y + o.h >= GROUND_Y) {
               o.y = GROUND_Y - o.h;
               o.vy = 0;
               o.onGround = true;
               o.grappleThrown = false;
-              o.vx *= 0.25;
-              if (o.grappleLethal) {
+              o.grappleSliding = true;
+              o.grappleSlideTimer = GRAPPLE_SLIDE_DURATION;
+              o.vx = (Math.sign(o.vx) || -1) * GRAPPLE_SLIDE_VX;
+              for (let d = 0; d < 8; d++) {
+                spawnParticle({
+                  x: o.x + o.w * (0.15 + Math.random() * 0.7),
+                  y: GROUND_Y - 2,
+                  vx: (Math.random() - 0.5) * 150,
+                  vy: -25 - Math.random() * 55,
+                  life: 0.28 + Math.random() * 0.14,
+                  size: 4 + Math.random() * 3,
+                  endSize: 12,
+                  color: d % 2 === 0 ? "#4de8ff" : "#7a6855",
+                  gravity: 160,
+                  drag: 0.92,
+                  alpha: 0.8
+                });
+              }
+            }
+            continue;
+          }
+
+          // After landing from grapple arc, enemy slides along the ground while still shocking others
+          if (o.grappleSliding) {
+            o.shockTimer = Math.max(o.shockTimer, 0.18);
+            o.stunTimer = Math.max(o.stunTimer, 0.3);
+            o.grappleSlideTimer -= dt;
+            o.x = Math.max(0, Math.min(WORLD_WIDTH - o.w, o.x + o.vx * dt));
+            o.vx *= Math.pow(0.035, dt);
+            if (Math.random() < 0.65) {
+              spawnParticle({
+                x: o.x + o.w * 0.5,
+                y: GROUND_Y - 3,
+                vx: -Math.sign(o.vx || 1) * (40 + Math.random() * 70),
+                vy: -25 - Math.random() * 45,
+                life: 0.22 + Math.random() * 0.12,
+                size: 3.5 + Math.random() * 3,
+                endSize: 8,
+                color: Math.random() < 0.45 ? "#7ef4ff" : "#8f7d68",
+                gravity: 180,
+                drag: 0.92,
+                alpha: 0.78
+              });
+            }
+
+            checkThrownShockHits();
+
+            if (o.grappleSlideTimer <= 0 || Math.abs(o.vx) < 28) {
+              o.grappleSliding = false;
+              const endDir = Math.sign(o.vx || 1);
+              o.vx = 0;
+              if (o.grappleLethal || o.hp <= 0) {
                 o.grappleLethal = false;
                 o.hp = 1;
-                damageOrk(o, 1, Math.sign(o.vx || 1) * 80, 0, "shock");
+                damageOrk(o, 1, endDir * 80, 0, "shock");
               }
             }
             continue;
@@ -5394,9 +5485,12 @@
             swapRemove(specialEffects, i);
             continue;
           }
-          if (ef.followPlayer && player) {
-            ef.x = player.x + player.w * 0.5;
-            ef.y = player.y + player.h * 0.5;
+          if (ef.followPlayer) {
+            const fp = ef.owner || player;
+            if (fp) {
+              ef.x = fp.x + fp.w * 0.5;
+              ef.y = fp.y + fp.h * 0.5;
+            }
           }
           if (ef.kind === "whirlwind" && ef.life > 0.12) {
             // Ongoing kicked-up ground dust + wind sparks during spin
@@ -9460,7 +9554,7 @@
             sp.hudReady,
             sp.hudCharge
           );
-          const grappleHudLabel = useTouchHud ? "GRAPPLE" : usePadHud ? "GRAPPLE" : "/: GRAPPLE";
+          const grappleHudLabel = useTouchHud ? "GRAPPLE" : usePadHud ? "LB: GRAPPLE" : "/: GRAPPLE";
           drawCooldownBar(
             py + 78,
             grappleHudLabel,
@@ -9514,13 +9608,14 @@
 
         if (twoPlayerMode && player2) {
           drawPlayerPanel(player, padX, padY, "P1 ", true, false);
-          drawPlayerPanel(player2, CANVAS_W - padX - 220, padY + 54, "P2 ", false, false);
+          drawPlayerPanel(player2, CANVAS_W - padX - 220, padY, "P2 ", false, false);
         } else {
           drawPlayerPanel(player, padX, padY, "", activeInputMode === "gamepad", activeInputMode === "touch");
         }
 
         // Large top-center Tau Commander Boss Health Bar (appears after landing thud)
-        if (boss && !boss.deadDone && boss.showHealthBar) {
+        const bossBarVisible = boss && !boss.deadDone && boss.showHealthBar;
+        if (bossBarVisible) {
           const bw = 420;
           const bh = 26;
           const bx = CANVAS_W * 0.5 - bw * 0.5;
@@ -9551,31 +9646,64 @@
           ctx.restore();
         }
 
-        // Top-right: Remaining enemy count (no points!)
+        // Remaining enemy count (top-right in 1P, top-center in 2P)
         const remainingOrks = Math.max(0, spawner.total - spawner.killed);
         ctx.save();
-        ctx.textAlign = "right";
-        const boxW = 240;
-        const boxH = 42;
-        ctx.fillStyle = "rgba(15, 5, 5, 0.8)";
-        ctx.fillRect(CANVAS_W - padX - boxW, padY, boxW, boxH);
-        ctx.strokeStyle = "#8a221c";
-        ctx.lineWidth = 2;
-        ctx.strokeRect(CANVAS_W - padX - boxW, padY, boxW, boxH);
+        if (twoPlayerMode && player2) {
+          ctx.textAlign = "center";
+          if (bossBarVisible) {
+            ctx.font = "bold 14px 'Trebuchet MS', Arial, sans-serif";
+            ctx.fillStyle = "#000";
+            ctx.fillText(`LEVEL ${currentLevel + 1} / ${LEVELS.length}`, CANVAS_W * 0.5 + 1, 18 + 26 + 17);
+            ctx.fillStyle = "#e3b642";
+            ctx.fillText(`LEVEL ${currentLevel + 1} / ${LEVELS.length}`, CANVAS_W * 0.5, 18 + 26 + 16);
+          } else {
+            const boxW = 240;
+            const boxH = 42;
+            const boxX = CANVAS_W * 0.5 - boxW * 0.5;
+            ctx.fillStyle = "rgba(15, 5, 5, 0.8)";
+            ctx.fillRect(boxX, padY, boxW, boxH);
+            ctx.strokeStyle = "#8a221c";
+            ctx.lineWidth = 2;
+            ctx.strokeRect(boxX, padY, boxW, boxH);
 
-        const counterText = boss ? "FINAL BOSS" : `ORKS REMAINING: ${remainingOrks}`;
-        ctx.font = "bold 18px Impact, 'Times New Roman', serif";
-        ctx.fillStyle = "#000";
-        ctx.fillText(counterText, CANVAS_W - padX - 11, padY + 29);
-        ctx.fillStyle = boss ? "#7ef4ff" : "#ffcf70";
-        ctx.fillText(counterText, CANVAS_W - padX - 13, padY + 27);
+            const counterText = boss ? "FINAL BOSS" : `ORKS REMAINING: ${remainingOrks}`;
+            ctx.font = "bold 18px Impact, 'Times New Roman', serif";
+            ctx.fillStyle = "#000";
+            ctx.fillText(counterText, CANVAS_W * 0.5 + 1, padY + 29);
+            ctx.fillStyle = boss ? "#7ef4ff" : "#ffcf70";
+            ctx.fillText(counterText, CANVAS_W * 0.5, padY + 27);
 
-        // Level indicator under counter
-        ctx.font = "bold 14px 'Trebuchet MS', Arial, sans-serif";
-        ctx.fillStyle = "#000";
-        ctx.fillText(`LEVEL ${currentLevel + 1} / ${LEVELS.length}`, CANVAS_W - padX - 5, padY + boxH + 19);
-        ctx.fillStyle = "#e3b642";
-        ctx.fillText(`LEVEL ${currentLevel + 1} / ${LEVELS.length}`, CANVAS_W - padX - 6, padY + boxH + 18);
+            ctx.font = "bold 14px 'Trebuchet MS', Arial, sans-serif";
+            ctx.fillStyle = "#000";
+            ctx.fillText(`LEVEL ${currentLevel + 1} / ${LEVELS.length}`, CANVAS_W * 0.5 + 1, padY + boxH + 19);
+            ctx.fillStyle = "#e3b642";
+            ctx.fillText(`LEVEL ${currentLevel + 1} / ${LEVELS.length}`, CANVAS_W * 0.5, padY + boxH + 18);
+          }
+        } else {
+          ctx.textAlign = "right";
+          const boxW = 240;
+          const boxH = 42;
+          ctx.fillStyle = "rgba(15, 5, 5, 0.8)";
+          ctx.fillRect(CANVAS_W - padX - boxW, padY, boxW, boxH);
+          ctx.strokeStyle = "#8a221c";
+          ctx.lineWidth = 2;
+          ctx.strokeRect(CANVAS_W - padX - boxW, padY, boxW, boxH);
+
+          const counterText = boss ? "FINAL BOSS" : `ORKS REMAINING: ${remainingOrks}`;
+          ctx.font = "bold 18px Impact, 'Times New Roman', serif";
+          ctx.fillStyle = "#000";
+          ctx.fillText(counterText, CANVAS_W - padX - 11, padY + 29);
+          ctx.fillStyle = boss ? "#7ef4ff" : "#ffcf70";
+          ctx.fillText(counterText, CANVAS_W - padX - 13, padY + 27);
+
+          // Level indicator under counter
+          ctx.font = "bold 14px 'Trebuchet MS', Arial, sans-serif";
+          ctx.fillStyle = "#000";
+          ctx.fillText(`LEVEL ${currentLevel + 1} / ${LEVELS.length}`, CANVAS_W - padX - 5, padY + boxH + 19);
+          ctx.fillStyle = "#e3b642";
+          ctx.fillText(`LEVEL ${currentLevel + 1} / ${LEVELS.length}`, CANVAS_W - padX - 6, padY + boxH + 18);
+        }
         ctx.restore();
 
         // Fading centered level start banner
@@ -10404,7 +10532,7 @@
           : isPad
             ? [
                 { key: "STICK / D-PAD", label: "Move" },
-                { key: "LB / RB / LT / RT", label: "Attack / Fire" },
+                { key: "RB / LT / RT  |  LB", label: "Attack  /  Grapple" },
                 { key: "A / B", label: "Dash / Dodge" },
                 { key: "X / Y", label: ch.special.titleLabel }
               ]
@@ -10638,7 +10766,7 @@
             ctx.textAlign = "center";
             ctx.font = "bold 12px 'Trebuchet MS', Arial, sans-serif";
             ctx.fillStyle = "#fff4dc";
-            ctx.fillText(`P2: ${p2Ch.word}  (CLICK TO SWITCH)`, cb.x + cb.w * 0.5 + 8, cb.y + 20.5);
+            ctx.fillText(`P2: ${p2Ch.word}`, cb.x + cb.w * 0.5 + 8, cb.y + 20.5);
           }
           ctx.restore();
         }
@@ -11355,12 +11483,25 @@
         updateGibs(dt);
         updateParticles(dt);
         const camLiving = getLivingPlayers();
-        const camTargetX = camLiving.length > 0
-          ? camLiving.reduce((sum, lp) => sum + lp.x + lp.w * 0.5, 0) / camLiving.length
+        const camPool = camLiving.length > 0 ? camLiving : getActivePlayers();
+        const camTargetX = camPool.length > 0
+          ? camPool.reduce((sum, lp) => sum + lp.x + lp.w * 0.5, 0) / camPool.length
           : player.x + player.w * 0.5;
         camera.update(camTargetX, dt);
 
+        if (defeatDelayTimer > 0) {
+          defeatDelayTimer -= dt;
+          if (defeatDelayTimer <= 0) {
+            defeatDelayTimer = 0;
+            SFX.play("defeat");
+            resetMathChallenge();
+            gameState = STATE.DEFEAT;
+            return;
+          }
+        }
+
         if (
+          defeatDelayTimer <= 0 &&
           !bossSpawned &&
           spawner.killed >= spawner.total &&
           trapdoors.length === 0 &&
