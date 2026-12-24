@@ -357,6 +357,9 @@
       function getShieldDuration() { return Math.max(1, SHIELD_DURATION + getDifficulty().shieldDurationDelta); }
 
       // Spawner tuning
+      const TWO_PLAYER_SPAWN_RATE_MULT = 1.25; // +25% enemy spawn rate in 2P mode
+      const GENE_SEED_DROP_CHANCE = 0.25;      // 25% chance per item spawn until dropped once for fallen ally
+      const REVIVE_ANIM_DURATION = 1.4;
       const INITIAL_ORK_COUNT = 3;
       const SPAWN_INTERVAL_START = 1.6;
       const SPAWN_INTERVAL_MIN = 0.8;
@@ -1390,6 +1393,9 @@
           weapon: "sword",
           weaponAmmo: 0,
           hasPowerSword: false,
+          hasGeneSeed: false,
+          geneSeedDropped: false,
+          reviveTimer: 0,
           muzzleFlashTimer: 0,
           flameGoutActive: 0,
           plasmaRecoil: 0
@@ -1957,6 +1963,14 @@
         const living = getLivingPlayers();
         const minHp = living.length > 0 ? Math.min(...living.map((p) => p.hp)) : (player ? player.hp : PLAYER_MAX_HP);
         const activeList = getActivePlayers();
+        if (twoPlayerMode && living.length > 0) {
+          const deadNeedsSeed = activeList.find((p) => p && p.dead && !p.geneSeedDropped);
+          const seedAlreadyInPlay = living.some((p) => p.hasGeneSeed) || items.some((it) => it.kind === "geneSeed");
+          if (deadNeedsSeed && !seedAlreadyInPlay && Math.random() < GENE_SEED_DROP_CHANCE) {
+            deadNeedsSeed.geneSeedDropped = true;
+            return "geneSeed";
+          }
+        }
         const weaponOwner = activeList.length > 0
           ? activeList[Math.floor(Math.random() * activeList.length)]
           : null;
@@ -2066,7 +2080,7 @@
           total: Math.round(lvl.total * diff.enemyCountMult) * (twoPlayerMode ? 2 : 1),
           spawned: 0,
           killed: 0,
-          timer: (SPAWN_INTERVAL_START * 0.75) / (Math.pow(LEVEL_SPAWN_RATE_MULTIPLIER, currentLevel) * diff.spawnRateMult)
+          timer: (SPAWN_INTERVAL_START * 0.75) / (Math.pow(LEVEL_SPAWN_RATE_MULTIPLIER, currentLevel) * diff.spawnRateMult * (twoPlayerMode ? TWO_PLAYER_SPAWN_RATE_MULT : 1))
         };
 
         // Start with 3 normal Orks
@@ -2142,7 +2156,7 @@
       function getCurrentSpawnInterval() {
         const progress = spawner.spawned / spawner.total;
         const baseInterval = SPAWN_INTERVAL_START + (SPAWN_INTERVAL_MIN - SPAWN_INTERVAL_START) * progress;
-        const rateMult = Math.pow(LEVEL_SPAWN_RATE_MULTIPLIER, currentLevel) * getDifficulty().spawnRateMult;
+        const rateMult = Math.pow(LEVEL_SPAWN_RATE_MULTIPLIER, currentLevel) * getDifficulty().spawnRateMult * (twoPlayerMode ? TWO_PLAYER_SPAWN_RATE_MULT : 1);
         return baseInterval / rateMult;
       }
 
@@ -2561,6 +2575,9 @@
           p.deathTimer = 0;
           p.fallDir = dir;
           p.deathDustDone = false;
+          p.geneSeedDropped = false;
+          p.hasGeneSeed = false;
+          p.reviveTimer = 0;
           p.tankTimer = 0;
           p.w = PLAYER_W;
           p.h = PLAYER_H;
@@ -2586,6 +2603,81 @@
             }
           }
         }
+      }
+
+      function revivePlayer(fallen, reviver) {
+        if (!fallen || !fallen.dead || !reviver) return;
+        reviver.hasGeneSeed = false;
+        fallen.dead = false;
+        fallen.deathTimer = 0;
+        fallen.geneSeedDropped = false;
+        fallen.hp = Math.max(1, Math.ceil(fallen.maxHp * 0.5));
+        fallen.w = PLAYER_W;
+        fallen.h = PLAYER_H;
+        fallen.y = GROUND_Y - PLAYER_H;
+        fallen.vx = 0;
+        fallen.vy = 0;
+        fallen.onGround = true;
+        fallen.hitFlash = 0;
+        fallen.dashTimer = 0;
+        fallen.meleeTimer = 0;
+        fallen.spinTimer = 0;
+        fallen.tankTimer = 0;
+        fallen.invulnTimer = 2.2;
+        fallen.reviveTimer = REVIVE_ANIM_DURATION;
+        defeatDelayTimer = 0;
+
+        const rcx = fallen.x + fallen.w * 0.5;
+        specialEffects.push({
+          kind: "resurrect",
+          x: rcx,
+          y: GROUND_Y,
+          owner: fallen,
+          followPlayer: true,
+          life: REVIVE_ANIM_DURATION,
+          maxLife: REVIVE_ANIM_DURATION,
+          radius: 68
+        });
+        shockwaves.push({
+          x: rcx,
+          y: GROUND_Y - 12,
+          radius: 10,
+          maxRadius: 96,
+          life: 0.45,
+          maxLife: 0.45,
+          outerRgb: "255, 224, 102",
+          innerRgb: "255, 255, 255"
+        });
+        shockwaves.push({
+          x: rcx,
+          y: fallen.y + fallen.h * 0.5,
+          radius: 8,
+          maxRadius: 72,
+          life: 0.35,
+          maxLife: 0.35,
+          outerRgb: "255, 240, 170",
+          innerRgb: "255, 200, 60"
+        });
+        const reviveColors = ["#fff8d6", "#ffe066", "#ffd24d", "#ff6677"];
+        for (let k = 0; k < 28; k++) {
+          spawnParticle({
+            x: rcx + (Math.random() - 0.5) * 48,
+            y: GROUND_Y - 4 - Math.random() * 56,
+            vx: (Math.random() - 0.5) * 75,
+            vy: -90 - Math.random() * 190,
+            life: 0.55 + Math.random() * 0.45,
+            size: 3.5 + Math.random() * 3.5,
+            endSize: 0.6,
+            color: reviveColors[k % reviveColors.length],
+            gravity: -40,
+            drag: 0.96,
+            alpha: 0.96
+          });
+        }
+        spawnFloatingText(rcx, fallen.y - 26, "REVIVED!", "#ffe875");
+        SFX.play("pickup_big_medkit", 0.9);
+        SFX.play("pickup_powerup", 0.9);
+        camera.addShake(0.2, 5.5);
       }
 
       // ============================================================
@@ -3489,6 +3581,7 @@
 
         // Cooldowns & timers
         if (p.invulnTimer > 0) p.invulnTimer = Math.max(0, p.invulnTimer - dt);
+        if (p.reviveTimer > 0) p.reviveTimer = Math.max(0, p.reviveTimer - dt);
         if (p.shieldTimer > 0) p.shieldTimer = Math.max(0, p.shieldTimer - dt);
         if (p.hitFlash > 0) p.hitFlash = Math.max(0, p.hitFlash - dt);
         if (p.meleeCooldown > 0) p.meleeCooldown = Math.max(0, p.meleeCooldown - dt);
@@ -4009,6 +4102,20 @@
 
         // Update active melee swing
         updatePlayerMelee(dt, p);
+
+        // Carrying a Gene Seed revives a fallen teammate when walking over their corpse
+        if (twoPlayerMode && p.hasGeneSeed) {
+          const pcx = p.x + p.w * 0.5;
+          for (const other of getActivePlayers()) {
+            if (other && other !== p && other.dead) {
+              const ocx = other.x + other.w * 0.5;
+              if (Math.abs(pcx - ocx) <= 54) {
+                revivePlayer(other, p);
+                break;
+              }
+            }
+          }
+        }
       }
 
       function updateTrapdoors(dt) {
@@ -5307,11 +5414,12 @@
             }
           }
 
-          // Pickup check (any living player; skip medkits if player is already at full HP)
+          // Pickup check (any living player; skip medkits if player is already at full HP, skip geneSeed if already carrying one)
           const isMedkit = item.kind === "medkit" || item.kind === "bigMedkit";
           let picker = null;
           for (const lp of getLivingPlayers()) {
             if (isMedkit && lp.hp >= lp.maxHp) continue;
+            if (item.kind === "geneSeed" && lp.hasGeneSeed) continue;
             if (rectsOverlap(item.x - 4, item.y - 4, item.w + 8, item.h + 8, lp.x, lp.y, lp.w, lp.h)) {
               picker = lp;
               break;
@@ -5378,6 +5486,11 @@
               SFX.play("pickup_powerup");
               spawnFloatingText(px, picker.y - 22, "POWER SWORD!", "#7ef4ff");
               burst(20, ["#7ef4ff", "#ffe066", "#ffffff"], 110);
+            } else if (item.kind === "geneSeed") {
+              picker.hasGeneSeed = true;
+              SFX.play("pickup_powerup");
+              spawnFloatingText(px, picker.y - 18, "GENE SEED!", "#ffe066");
+              burst(18, ["#ff5566", "#ffd24d", "#ffffff"], 95);
             } else if (item.kind === "tank") {
               enterPlayerTank(picker);
               SFX.play("pickup_tank");
@@ -5510,7 +5623,7 @@
             const fp = ef.owner || player;
             if (fp) {
               ef.x = fp.x + fp.w * 0.5;
-              ef.y = fp.y + fp.h * 0.5;
+              ef.y = ef.kind === "resurrect" ? GROUND_Y : fp.y + fp.h * 0.5;
             }
           }
           if (ef.kind === "whirlwind" && ef.life > 0.12) {
@@ -6478,8 +6591,8 @@
         const cx = p.x + p.w * 0.5;
         const cy = p.y + p.h * 0.5;
 
-        // Invulnerability blink after hit (never blink fallen corpse)
-        if (!p.dead && p.invulnTimer > 0 && p.dashTimer <= 0) {
+        // Invulnerability blink after hit (never blink fallen corpse or player mid-resurrection)
+        if (!p.dead && p.reviveTimer <= 0 && p.invulnTimer > 0 && p.dashTimer <= 0) {
           if (Math.floor(p.invulnTimer * 18) % 2 === 0) return;
         }
 
@@ -6627,6 +6740,11 @@
             ctx.fillText(p.slot === 1 ? "P2" : "P1", cx, p.y - 10);
             ctx.restore();
           }
+          if (!p.dead && p.hasGeneSeed) {
+            const fallenAlly = getActivePlayers().find((a) => a && a !== p && a.dead);
+            const seedChIdx = fallenAlly && fallenAlly.chapterIdx !== undefined ? fallenAlly.chapterIdx : pChIdx;
+            drawGeneSeedIcon(ctx, cx, p.y - 34 + Math.sin(titleBlinkTimer * 5) * 2.5, 0.55, titleBlinkTimer * 4, seedChIdx);
+          }
           return;
         }
 
@@ -6652,6 +6770,13 @@
           const pivotY = p.y + p.h - 4;
           ctx.translate(cx, pivotY);
           ctx.rotate(p.fallDir * Math.PI * 0.48 * fallEase);
+          ctx.translate(0, cy - pivotY);
+        } else if (p.reviveTimer > 0 && REVIVE_ANIM_DURATION - p.reviveTimer < 0.45) {
+          const riseT = Math.min(1, (REVIVE_ANIM_DURATION - p.reviveTimer) / 0.45);
+          const riseEase = 1 - Math.pow(1 - riseT, 3);
+          const pivotY = p.y + p.h - 4;
+          ctx.translate(cx, pivotY);
+          ctx.rotate(p.fallDir * Math.PI * 0.48 * (1 - riseEase));
           ctx.translate(0, cy - pivotY);
         } else {
           ctx.translate(cx, cy);
@@ -7161,6 +7286,24 @@
           }
         }
 
+        // Glowing resurrection aura while rising back into battle
+        if (!p.dead && p.reviveTimer > 0) {
+          const rt = Math.max(0, p.reviveTimer / REVIVE_ANIM_DURATION);
+          const pulse = 0.8 + 0.2 * Math.sin(titleBlinkTimer * 14);
+          ctx.save();
+          ctx.translate(cx, cy - 2);
+          ctx.fillStyle = `rgba(255, 232, 120, ${(0.28 * rt * pulse).toFixed(3)})`;
+          ctx.beginPath();
+          ctx.ellipse(0, 0, 34, 48, 0, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.strokeStyle = `rgba(255, 244, 180, ${(0.92 * rt * pulse).toFixed(3)})`;
+          ctx.lineWidth = 3;
+          ctx.beginPath();
+          ctx.ellipse(0, 0, 34, 48, 0, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.restore();
+        }
+
         // Overhead player tag in 2P co-op mode while living
         if (twoPlayerMode && !p.dead) {
           ctx.save();
@@ -7171,6 +7314,13 @@
           ctx.fillStyle = p.slot === 1 ? "#ffe066" : "#7ef4ff";
           ctx.fillText(p.slot === 1 ? "P2" : "P1", cx, p.y - 10);
           ctx.restore();
+        }
+
+        // Small bobbing Gene Seed icon above carrier's head
+        if (!p.dead && p.hasGeneSeed) {
+          const fallenAlly = getActivePlayers().find((a) => a && a !== p && a.dead);
+          const seedChIdx = fallenAlly && fallenAlly.chapterIdx !== undefined ? fallenAlly.chapterIdx : pChIdx;
+          drawGeneSeedIcon(ctx, cx, p.y - 34 + Math.sin(titleBlinkTimer * 5) * 2.5, 0.55, titleBlinkTimer * 4, seedChIdx);
         }
       }
 
@@ -8031,6 +8181,68 @@
         ctx.restore();
       }
 
+      function drawGeneSeedIcon(ctx, x, y, scale = 1, pulsePhase = 0, chIdx = 0) {
+        const ch = CHAPTERS[chIdx] || CHAPTERS[0];
+        const glow = 0.65 + 0.35 * Math.sin(pulsePhase);
+        ctx.save();
+        ctx.translate(x, y);
+        ctx.scale(scale, scale);
+
+        // Pulsing radiant aura
+        const auraR = 22 + glow * 6;
+        const aura = ctx.createRadialGradient(0, 0, 2, 0, 0, auraR);
+        aura.addColorStop(0, `rgba(${ch.gemGlowRgb}, ${(0.7 * glow).toFixed(3)})`);
+        aura.addColorStop(0.5, `rgba(255, 224, 102, ${(0.32 * glow).toFixed(3)})`);
+        aura.addColorStop(1, "rgba(255, 224, 102, 0)");
+        ctx.fillStyle = aura;
+        ctx.beginPath();
+        ctx.arc(0, 0, auraR, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Miniature gold wings flanking the Gene Seed
+        for (const dir of [-1, 1]) {
+          ctx.save();
+          ctx.scale(dir, 1);
+          ctx.fillStyle = "#e3b642";
+          ctx.strokeStyle = "#5c3d0c";
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.moveTo(6, -1);
+          ctx.lineTo(20, -7);
+          ctx.lineTo(16, 0);
+          ctx.lineTo(19, 4);
+          ctx.lineTo(11, 5);
+          ctx.lineTo(6, 4);
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+          ctx.restore();
+        }
+
+        // Teardrop glowing Gene Seed gem
+        const grad = ctx.createRadialGradient(-2, -3, 1.5, 0, 2, 13);
+        grad.addColorStop(0, ch.gemCore);
+        grad.addColorStop(0.55, ch.gemFill);
+        grad.addColorStop(1, ch.gemFill);
+        ctx.fillStyle = grad;
+        ctx.strokeStyle = "#ffd24d";
+        ctx.lineWidth = 1.8;
+        ctx.beginPath();
+        ctx.moveTo(0, -13);
+        ctx.quadraticCurveTo(10, 2, 0, 14);
+        ctx.quadraticCurveTo(-10, 2, 0, -13);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        // Bright specular highlight
+        ctx.fillStyle = "rgba(255, 255, 255, 0.85)";
+        ctx.beginPath();
+        ctx.ellipse(-2.5, -2.5, 2.2, 4.2, -0.35, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+
       function drawItems() {
         const viewLeft = camera.x - 100;
         const viewRight = camera.x + CANVAS_W + 100;
@@ -8336,6 +8548,10 @@
             ctx.arc(0, 19, 3, 0, Math.PI * 2);
             ctx.fill();
             ctx.restore();
+          } else if (item.kind === "geneSeed") {
+            const fallenAlly = getActivePlayers().find((a) => a && a.dead);
+            const seedChIdx = fallenAlly && fallenAlly.chapterIdx !== undefined ? fallenAlly.chapterIdx : 0;
+            drawGeneSeedIcon(ctx, 0, 0, 0.95, item.bobTimer * 4, seedChIdx);
           } else {
             // Soft cyan glow
             ctx.fillStyle = "rgba(92, 230, 255, 0.14)";
@@ -9441,6 +9657,43 @@
             ctx.save();
             ctx.globalAlpha = 0.85 * fade;
             ctx.drawImage(getGlowSprite(ef.rgb), ef.x - rx, ef.y - ry, rx * 2, ry * 2);
+            ctx.restore();
+          } else if (ef.kind === "resurrect") {
+            const fade = Math.sin(Math.min(1, t * 4) * Math.PI * 0.5) * Math.max(0, 1 - t);
+            const beamHalfW = ef.radius * (0.55 + (1 - t) * 0.35);
+            ctx.save();
+            ctx.globalCompositeOperation = "lighter";
+            // Radiant golden-white sky pillar of light
+            const pillarGrad = ctx.createLinearGradient(ef.x - beamHalfW, 0, ef.x + beamHalfW, 0);
+            pillarGrad.addColorStop(0, "rgba(255, 224, 102, 0)");
+            pillarGrad.addColorStop(0.32, `rgba(255, 215, 80, ${(0.34 * fade).toFixed(3)})`);
+            pillarGrad.addColorStop(0.5, `rgba(255, 252, 225, ${(0.68 * fade).toFixed(3)})`);
+            pillarGrad.addColorStop(0.68, `rgba(255, 215, 80, ${(0.34 * fade).toFixed(3)})`);
+            pillarGrad.addColorStop(1, "rgba(255, 224, 102, 0)");
+            ctx.fillStyle = pillarGrad;
+            ctx.fillRect(ef.x - beamHalfW, 0, beamHalfW * 2, GROUND_Y);
+
+            // Bright golden ground pool
+            const poolGrad = ctx.createRadialGradient(ef.x, GROUND_Y, 4, ef.x, GROUND_Y, beamHalfW * 1.4);
+            poolGrad.addColorStop(0, `rgba(255, 250, 210, ${(0.78 * fade).toFixed(3)})`);
+            poolGrad.addColorStop(0.55, `rgba(255, 200, 60, ${(0.36 * fade).toFixed(3)})`);
+            poolGrad.addColorStop(1, "rgba(255, 200, 60, 0)");
+            ctx.fillStyle = poolGrad;
+            ctx.beginPath();
+            ctx.ellipse(ef.x, GROUND_Y, beamHalfW * 1.4, 22, 0, 0, Math.PI * 2);
+            ctx.fill();
+
+            // 2 ascending golden energy rings climbing around the revived Marine
+            for (let ri = 0; ri < 2; ri++) {
+              const rt = (t * 1.4 + ri * 0.4) % 1;
+              const ringY = GROUND_Y - 6 - rt * 96;
+              const ringRx = 34 + rt * 18;
+              ctx.strokeStyle = `rgba(255, 240, 150, ${(0.88 * fade * (1 - rt * 0.5)).toFixed(3)})`;
+              ctx.lineWidth = 3.5 - rt * 1.5;
+              ctx.beginPath();
+              ctx.ellipse(ef.x, ringY, ringRx, 9, 0, 0, Math.PI * 2);
+              ctx.stroke();
+            }
             ctx.restore();
           }
         }

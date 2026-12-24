@@ -1,4 +1,4 @@
-const CACHE_NAME = "blood-warrior-v9";
+const CACHE_NAME = "blood-warrior-v10";
 const PRECACHE_URLS = [
   "./",
   "./index.html",
