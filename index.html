@@ -61,6 +61,9 @@
       // ============================================================
       // CONSTANTS (tune gameplay here)
       // ============================================================
+      // Seasonal Theme Toggle (set to false to turn off Christmas snow & Santa hats)
+      const CHRISTMAS_THEME = true;
+
       const CANVAS_W = 960;
       const CANVAS_H = 540;
 
@@ -5691,6 +5694,126 @@
         ctx.closePath();
       }
 
+      // Deterministic snowflake pool for the optional Christmas theme
+      const christmasSnowflakes = (() => {
+        const rng = createRng(12252026);
+        const flakes = [];
+        for (let i = 0; i < 90; i++) {
+          const depth = 0.25 + rng() * 0.75; // parallax factor & size hint
+          flakes.push({
+            x: rng() * CANVAS_W,
+            y: rng() * CANVAS_H,
+            r: 1.2 + depth * 2.5,
+            speed: 28 + depth * 64,
+            wind: -10 - rng() * 18,
+            swayAmp: 6 + rng() * 18,
+            swayFreq: 0.7 + rng() * 1.4,
+            phase: rng() * Math.PI * 2,
+            alpha: 0.35 + depth * 0.55,
+            depth,
+            tint: i % 3 === 0 ? "#dff0ff" : "#ffffff"
+          });
+        }
+        return flakes;
+      })();
+
+      function drawChristmasSnow(ctx, maxH, parallaxX = 0) {
+        if (!CHRISTMAS_THEME) return;
+        ctx.save();
+        for (let i = 0; i < christmasSnowflakes.length; i++) {
+          const f = christmasSnowflakes[i];
+          const fy = ((f.y + titleBlinkTimer * f.speed) % maxH + maxH) % maxH;
+          const fx =
+            ((f.x - parallaxX * f.depth + titleBlinkTimer * f.wind + Math.sin(titleBlinkTimer * f.swayFreq + f.phase) * f.swayAmp) % CANVAS_W + CANVAS_W) %
+            CANVAS_W;
+          const bottomFade = Math.min(1, (maxH - fy) / 28);
+          ctx.globalAlpha = f.alpha * Math.max(0.15, bottomFade);
+          ctx.fillStyle = f.tint;
+          ctx.beginPath();
+          ctx.arc(fx, fy, f.r, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.restore();
+      }
+
+      function drawSantaHat(ctx, x, y, scale = 1, flash = false) {
+        if (!CHRISTMAS_THEME) return;
+        ctx.save();
+        ctx.translate(x, y);
+        ctx.scale(scale, scale);
+
+        // Drooping red conical crown trailing backward (-x)
+        ctx.fillStyle = flash ? "#fff" : "#d91e24";
+        ctx.strokeStyle = flash ? "#fff" : "#6e0c10";
+        ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        ctx.moveTo(-10, 0);
+        ctx.quadraticCurveTo(-8, -14, 1, -17);
+        ctx.quadraticCurveTo(7, -18, 9, -11);
+        ctx.quadraticCurveTo(-4, -10, -15, -6);
+        ctx.quadraticCurveTo(-17, -4, -15, -1);
+        ctx.quadraticCurveTo(-12, -2, -10, 0);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        // Main conical body fill so it sits solidly above brim
+        ctx.beginPath();
+        ctx.moveTo(-10, 1);
+        ctx.quadraticCurveTo(-3, -16, 4, -17);
+        ctx.quadraticCurveTo(10, -11, 10, 1);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        // Trailing drooping tip tail
+        ctx.beginPath();
+        ctx.moveTo(2, -16.5);
+        ctx.quadraticCurveTo(-9, -17, -15, -8);
+        ctx.lineTo(-12.5, -5.5);
+        ctx.quadraticCurveTo(-7, -12, 2, -11.5);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        if (!flash) {
+          // Subtle bright red highlight along crown
+          ctx.fillStyle = "#ff454a";
+          ctx.beginPath();
+          ctx.moveTo(-4, -2);
+          ctx.quadraticCurveTo(1, -13, 5, -13);
+          ctx.quadraticCurveTo(5, -6, 3, -2);
+          ctx.closePath();
+          ctx.fill();
+        }
+
+        // Fluffy white fur brim
+        ctx.fillStyle = "#f7f9fc";
+        ctx.strokeStyle = flash ? "#fff" : "#b8c2cf";
+        ctx.lineWidth = 1.1;
+        drawRoundedRect(ctx, -11.5, -2.2, 23, 5.6, 2.8);
+        ctx.fill();
+        ctx.stroke();
+
+        // Subtle scalloped puff bumps along brim
+        for (const bx of [-7.5, -2.5, 2.5, 7.5]) {
+          ctx.beginPath();
+          ctx.arc(bx, 0.5, 2.5, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        // Fluffy white pom-pom ball at the drooping tip
+        ctx.fillStyle = "#ffffff";
+        ctx.strokeStyle = flash ? "#fff" : "#b8c2cf";
+        ctx.lineWidth = 1.0;
+        ctx.beginPath();
+        ctx.arc(-15, -6.5, 3.6, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.restore();
+      }
+
       function drawBackground() {
         // Cached hellish dark orange/red sky gradient
         if (!cachedSkyGrad) {
@@ -5717,6 +5840,9 @@
         const midScroll = camera.x * 0.5;
         ctx.drawImage(midLayerCanvas, midScroll + 120, 0, CANVAS_W, GROUND_Y, 0, 0, CANVAS_W, GROUND_Y);
 
+        // Background snowfall (active when CHRISTMAS_THEME is true)
+        drawChristmasSnow(ctx, GROUND_Y + 4, camera.x);
+
         // Cached ground strip gradient (1.0x world scroll)
         if (!cachedGroundGrad) {
           cachedGroundGrad = ctx.createLinearGradient(0, GROUND_Y, 0, CANVAS_H);
@@ -5727,9 +5853,13 @@
         ctx.fillStyle = cachedGroundGrad;
         ctx.fillRect(0, GROUND_Y, CANVAS_W, CANVAS_H - GROUND_Y);
 
-        // Top curb highlight
-        ctx.fillStyle = "#6e4733";
+        // Top curb highlight (with snow dusting when CHRISTMAS_THEME is true)
+        ctx.fillStyle = CHRISTMAS_THEME ? "rgba(235, 245, 255, 0.85)" : "#6e4733";
         ctx.fillRect(0, GROUND_Y, CANVAS_W, 4);
+        if (CHRISTMAS_THEME) {
+          ctx.fillStyle = "rgba(205, 224, 242, 0.4)";
+          ctx.fillRect(0, GROUND_Y + 4, CANVAS_W, 3);
+        }
 
         // Tile lines & cracks scrolling at 1x
         ctx.strokeStyle = "rgba(0, 0, 0, 0.45)";
@@ -6280,6 +6410,7 @@
             ctx.fill();
           }
         }
+        drawSantaHat(ctx, 0, -8.5, 0.98, flash);
         ctx.restore();
 
         // ---- 7. NEAR (TRAILING) PRIMARIS PAULDRON + ARMORED UPPER ARM ----
@@ -6662,6 +6793,7 @@
             ctx.closePath();
             ctx.fill();
           }
+          drawSantaHat(ctx, -1, -65, 1.35, flash);
 
           // Upward-angled cannon barrel (recoils on shot)
           ctx.save();
@@ -6910,6 +7042,7 @@
           ctx.fillStyle = armor.grill;
           ctx.fillRect(2, -21, 7, 2);
         }
+        drawSantaHat(ctx, 0.5, -34, 1.0, flash);
 
         // Front big shoulder pauldron (chapter color with gold trim)
         ctx.fillStyle = flash ? "#fff" : armor.pauldronFront;
@@ -7449,6 +7582,7 @@
           ctx.lineTo(17, -43);
           ctx.fill();
         }
+        drawSantaHat(ctx, 7, -57, 1.0, flash);
 
         // Arm & crude cleaver (choppa)
         let armAngle = 0.25;
@@ -7678,6 +7812,7 @@
           ctx.fillRect(4, -26, 2, 2);
           ctx.fillRect(7.5, -25.5, 2, 2);
         }
+        drawSantaHat(ctx, 2, -40, 0.85, flash);
 
         // Scrawny arm & jagged scavenged shiv/dagger
         let armAngle = 0.25;
@@ -7912,6 +8047,7 @@
           ctx.lineTo(22, -68);
           ctx.fill();
         }
+        drawSantaHat(ctx, 9, -91, 1.35, flash);
 
         // Front mechanical Power Claw arm
         let clawAngle = 0.25;
@@ -8103,6 +8239,7 @@
           ctx.fillStyle = "#ff3b1f";
           ctx.fillRect(10, -60, 8, 3);
         }
+        drawSantaHat(ctx, -2, -67, 1.4, flash);
 
         // Long heavy cannon barrel pointing forward (recoils when fired)
         const barrelX = 20 - recoilShift;
@@ -9075,6 +9212,7 @@
           ctx.arc(13, -5.5, 2.2, 0, Math.PI * 2);
           ctx.fill();
         }
+        drawSantaHat(ctx, 1, -15, 1.65, flash);
         ctx.restore();
 
         // Front bulky shoulder pauldron, articulated white arm & twin plasma cannon
@@ -10550,6 +10688,8 @@
           ctx.fill();
           ctx.restore();
         }
+        // Christmas snowfall over the title screen backdrop
+        drawChristmasSnow(ctx, CANVAS_H, 0);
 
         // ---- ORNATE GOTHIC BORDER ----
         // Outer dark steel frame
